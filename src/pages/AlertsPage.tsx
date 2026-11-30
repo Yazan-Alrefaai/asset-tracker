@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertForm } from '../components/AlertForm';
 import { PageHeader, useTicker } from '../components/Layout';
 import { useFmt } from '../components/Money';
-import { Badge, Button, Card, ConfirmModal, EmptyState, IconButton, cx } from '../components/ui';
+import { Badge, Button, Card, ConfirmModal, EmptyState, IconButton, Switch, cx } from '../components/ui';
 import { useT } from '../i18n';
 import { alertCurrency, alertTargetLabel, alertValue, fmtAlertValue, noticeText } from '../lib/alerts';
 import type { Alert, Notice } from '../lib/model';
@@ -12,25 +12,6 @@ import { totalsOf, useMarket } from '../state/derived';
 import { clearNoticeHistory, markAllNoticesRead } from '../state/notices';
 import { askNotificationPermission, notificationsAllowed, sendSystemNotification } from '../state/notify';
 import { useStore } from '../state/store';
-
-function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      title={label}
-      onClick={() => onChange(!on)}
-      className={cx(
-        'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
-        on ? 'bg-accent' : 'bg-line',
-      )}
-    >
-      <span className={cx('inline-block h-4 w-4 rounded-full bg-white shadow transition', on ? 'translate-x-[18px] rtl:-translate-x-[18px]' : 'translate-x-0.5 rtl:-translate-x-0.5')} />
-    </button>
-  );
-}
 
 const HISTORY_SHOWN = 50;
 
@@ -135,7 +116,6 @@ export function AlertsPage() {
   const notificationsOn = useStore((s) => s.settings.notifications);
   const totals = useMemo(() => totalsOf({ assets, txs }, m), [assets, txs, m]);
   const [form, setForm] = useState<{ alert?: Alert } | null>(null);
-  const [toDelete, setToDelete] = useState<Alert | null>(null);
   const [allowed, setAllowed] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -212,7 +192,7 @@ export function AlertsPage() {
                     <IconButton label={t.common.edit} onClick={() => setForm({ alert: a })}>
                       <Pencil className="h-4 w-4" />
                     </IconButton>
-                    <IconButton label={t.common.delete} className="hover:text-neg" onClick={() => setToDelete(a)}>
+                    <IconButton label={t.common.delete} className="hover:text-neg" onClick={() => void removeAlert(a.id)}>
                       <Trash2 className="h-4 w-4" />
                     </IconButton>
                   </div>
@@ -234,15 +214,6 @@ export function AlertsPage() {
       <NotificationHistory />
 
       {form && <AlertForm alert={form.alert} onClose={() => setForm(null)} />}
-      <ConfirmModal
-        open={!!toDelete}
-        message={t.alerts.confirmDelete}
-        confirmLabel={t.common.delete}
-        onClose={() => setToDelete(null)}
-        onConfirm={async () => {
-          if (toDelete) await removeAlert(toDelete.id);
-        }}
-      />
     </>
   );
 }

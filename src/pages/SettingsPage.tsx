@@ -48,6 +48,7 @@ export function SettingsPage() {
       snapshots: st.snapshots,
       alerts: st.alerts,
       cashflows: st.cashflows,
+      recurring: st.recurring,
       settings: st.settings,
     });
     if (await saveTextFile(`asset-tracker-backup-${todayLocal()}.json`, JSON.stringify(backup, null, 2), 'json')) toast(t.settings.exported);

@@ -40,7 +40,6 @@ export function AssetPage({ id, action }: { id: number; action?: 'buy' }) {
   const [txForm, setTxForm] = useState<{ kind: TxKind; tx?: Tx } | null>(action === 'buy' ? { kind: 'buy' } : null);
   const [editing, setEditing] = useState(false);
   const [confirmAsset, setConfirmAsset] = useState(false);
-  const [confirmTx, setConfirmTx] = useState<Tx | null>(null);
   const [alerting, setAlerting] = useState(false);
 
   // "/asset/12/buy" opens the buy form once, then the address goes back to "/asset/12".
@@ -258,7 +257,7 @@ export function AssetPage({ id, action }: { id: number; action?: 'buy' }) {
                           <IconButton label={t.common.edit} onClick={() => setTxForm({ kind: x.kind, tx: x })}>
                             <Pencil className="h-3.5 w-3.5" />
                           </IconButton>
-                          <IconButton label={t.common.delete} onClick={() => setConfirmTx(x)} className="hover:text-neg">
+                          <IconButton label={t.common.delete} onClick={() => void removeTx(x.id)} className="hover:text-neg">
                             <Trash2 className="h-3.5 w-3.5" />
                           </IconButton>
                         </div>
@@ -299,15 +298,6 @@ export function AssetPage({ id, action }: { id: number; action?: 'buy' }) {
         onConfirm={async () => {
           await removeAsset(asset.id);
           go('/');
-        }}
-      />
-      <ConfirmModal
-        open={!!confirmTx}
-        message={t.asset.confirmDeleteTx}
-        confirmLabel={t.common.delete}
-        onClose={() => setConfirmTx(null)}
-        onConfirm={async () => {
-          if (confirmTx) await removeTx(confirmTx.id);
         }}
       />
     </>

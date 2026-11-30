@@ -40,6 +40,10 @@ export const ar: Messages = {
     somethingWrong: 'حدث خطأ ما',
     old: (n: string) => `${n} قديمة`,
     browserDemo: 'نسخة تجريبية في المتصفح: البيانات محفوظة في هذا المتصفح فقط.',
+    undo: 'تراجع',
+    deletedTx: 'حُذفت العملية',
+    deletedEntry: 'حُذف القيد',
+    deletedAlert: 'حُذف التنبيه',
   },
   types: {
     gold: 'الذهب',
@@ -500,6 +504,21 @@ export const ar: Messages = {
       business: 'مصاريف العمل',
       other: 'مصاريف أخرى',
     },
+  },
+  recurring: {
+    title: 'متكررة كل شهر',
+    repeat: 'كرّر كل شهر في هذا اليوم',
+    repeatHint: (day: number) =>
+      `تُضاف تلقائياً في يوم ${day} من كل شهر. الأشهر التي مرّت منذ هذا التاريخ تُضاف الآن بسعر اليوم.`,
+    every: (day: number) => `كل شهر في يوم ${day}`,
+    next: (date: string) => `القادم: ${date}`,
+    on: 'يتكرر',
+    off: 'متوقف',
+    remove: 'إيقاف التكرار',
+    confirmRemove: 'إيقاف هذا القيد المتكرر؟ القيود التي أضافها تبقى.',
+    added: (n: number) =>
+      n === 1 ? 'أُضيف قيد متكرر واحد' : n === 2 ? 'أُضيف قيدان متكرران' : n <= 10 ? `أُضيفت ${n} قيود متكررة` : `أُضيف ${n} قيداً متكرراً`,
+    badge: 'يتكرر كل شهر',
   },
   budget: {
     title: 'الميزانية الشهرية',

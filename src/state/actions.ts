@@ -9,9 +9,11 @@ import { isTauri } from '../lib/platform';
 import { parseSettings, writeUiCache, type Settings } from '../lib/settings';
 import { scheduleAlertCheck } from './alerts';
 import { checkBudget } from './budget';
+import { runRecurring } from './recurring';
 import { groupTxs } from './derived';
 import { refreshPrices, startPriceEngine } from './prices';
-import { errorText, type PriceGroup, useStore } from './store';
+import { errorText, type PriceGroup, toastUndo, useStore } from './store';
+import { MESSAGES } from '../i18n';
 import { announceChange, onChange, onTrayRefresh } from './sync';
 import { watchTray } from './tray';
 import { reopenWidgets } from './widgets';
@@ -40,6 +42,7 @@ async function loadEverything(): Promise<repo.AllData> {
     alerts: all.alerts,
     cashflows: all.cashflows,
     notices: all.notices,
+    recurring: all.recurring,
     quotes: Object.fromEntries(all.quotes.map((q) => [q.key, q])),
   });
   return all;
@@ -47,6 +50,7 @@ async function loadEverything(): Promise<repo.AllData> {
 
 /** Runs after every successful price update. */
 function afterPrices(): void {
+  void runRecurring();
   scheduleSnapshots();
   scheduleAlertCheck();
   announceChange();
@@ -65,7 +69,7 @@ async function doBoot(): Promise<void> {
     writeUiCache(settings);
     startPriceEngine(afterPrices);
     scheduleAlertCheck(3000);
-    void checkBudget();
+    void runRecurring().finally(() => void checkBudget());
     watchTray();
     void syncKeepInTray(settings.keepInTray);
     void onTrayRefresh(() => refreshPrices());
@@ -111,6 +115,7 @@ export async function reloadData(): Promise<void> {
     alerts: all.alerts,
     cashflows: all.cashflows,
     notices: all.notices,
+    recurring: all.recurring,
   });
   scheduleSnapshots();
   scheduleAlertCheck();
@@ -197,8 +202,15 @@ export async function editTx(id: number, t: NewTx): Promise<void> {
 }
 
 export async function removeTx(id: number): Promise<void> {
+  const tx = useStore.getState().txs.find((x) => x.id === id);
   await repo.deleteTx(await getDb(), id);
   await reloadData();
+  if (!tx) return;
+  const t = MESSAGES[useStore.getState().settings.language];
+  toastUndo(t.common.deletedTx, t.common.undo, async () => {
+    await repo.reinsertTx(await getDb(), tx);
+    await reloadData();
+  });
 }
 
 // ---------- income & expenses ----------
@@ -217,8 +229,15 @@ export async function editCashFlow(id: number, f: NewCashFlow): Promise<void> {
 }
 
 export async function removeCashFlow(id: number): Promise<void> {
+  const flow = useStore.getState().cashflows.find((x) => x.id === id);
   await repo.deleteCashFlow(await getDb(), id);
   await reloadData();
+  if (!flow) return;
+  const t = MESSAGES[useStore.getState().settings.language];
+  toastUndo(t.common.deletedEntry, t.common.undo, async () => {
+    await repo.reinsertCashFlow(await getDb(), flow);
+    await reloadData();
+  });
 }
 
 // ---------- daily value history ----------

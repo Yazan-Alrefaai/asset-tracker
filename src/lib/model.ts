@@ -165,7 +165,30 @@ export interface CashFlow {
   /** Syrian pounds (new) per 1 USD on that date, if known. */
   sypRate: number | null;
   note: string;
+  /** The repeating rule that added this entry, if any. */
+  recurringId: number | null;
   createdAt: string;
 }
 
-export type NewCashFlow = Omit<CashFlow, 'id' | 'createdAt'>;
+export type NewCashFlow = Omit<CashFlow, 'id' | 'createdAt' | 'recurringId'> & { recurringId?: number | null };
+
+/** An income or expense that repeats every month on the same day (salary, rent, internet…). */
+export interface Recurring {
+  id: number;
+  portfolioId: number;
+  kind: FlowKind;
+  amount: number;
+  currency: string;
+  category: string;
+  note: string;
+  /** Day of the month, 1–31 (short months use their last day). */
+  day: number;
+  /** First occurrence, YYYY-MM-DD. */
+  startDate: string;
+  /** Last occurrence already added, YYYY-MM-DD (null before the first). */
+  lastDate: string | null;
+  active: boolean;
+  createdAt: string;
+}
+
+export type NewRecurring = Omit<Recurring, 'id' | 'createdAt'>;

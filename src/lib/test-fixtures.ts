@@ -91,6 +91,7 @@ export function flow(over: Partial<CashFlow>): CashFlow {
     usdRate: 1,
     sypRate: 150,
     note: '',
+    recurringId: null,
     createdAt: '',
     ...over,
   };

@@ -128,6 +128,24 @@ export const MIGRATIONS: string[][] = [
     `ALTER TABLE snapshots ADD COLUMN realized_usd REAL`,
     `ALTER TABLE snapshots ADD COLUMN realized_syp REAL`,
   ],
+  // v6 (app 0.4): repeating income & expenses
+  [
+    `CREATE TABLE recurring (
+      id INTEGER PRIMARY KEY,
+      portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('income','expense')),
+      amount REAL NOT NULL CHECK (amount > 0),
+      currency TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'other',
+      note TEXT NOT NULL DEFAULT '',
+      day INTEGER NOT NULL CHECK (day BETWEEN 1 AND 31),
+      start_date TEXT NOT NULL,
+      last_date TEXT,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT ${NOW}
+    )`,
+    `ALTER TABLE cashflows ADD COLUMN recurring_id INTEGER`,
+  ],
 ];
 
 export async function migrate(db: Db): Promise<number> {
