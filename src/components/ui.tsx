@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useT } from '../i18n';
-import { useStore } from '../state/store';
+import { dismissToast, useStore } from '../state/store';
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(' ');
@@ -169,6 +169,7 @@ const width = (className?: string) => (/(^|\s)w-/.test(className ?? '') ? '' : '
 
 export function Field({
   label,
+  aside,
   hint,
   error,
   optional,
@@ -176,6 +177,8 @@ export function Field({
   className,
 }: {
   label: ReactNode;
+  /** Controls shown next to the label (outside it, so the label names only the field). */
+  aside?: ReactNode;
   hint?: ReactNode;
   error?: string | null;
   optional?: boolean;
@@ -186,10 +189,13 @@ export function Field({
   const t = useT();
   return (
     <div className={className}>
-      <label htmlFor={id} className="mb-1.5 block text-[13px] font-medium text-ink-2">
-        {label}
-        {optional && <span className="ms-1 font-normal text-muted">({t.common.optional})</span>}
-      </label>
+      <div className={cx('mb-1.5', aside != null && 'flex items-center justify-between gap-2')}>
+        <label htmlFor={id} className="block text-[13px] font-medium text-ink-2">
+          {label}
+          {optional && <span className="ms-1 font-normal text-muted">({t.common.optional})</span>}
+        </label>
+        {aside}
+      </div>
       {children(id)}
       {error ? <p className="mt-1 text-xs text-neg">{error}</p> : hint ? <p className="mt-1 text-xs leading-relaxed text-muted">{hint}</p> : null}
     </div>
@@ -274,6 +280,26 @@ export function Segmented<T extends string | number>({
   );
 }
 
+/** On/off switch with a text label for screen readers. */
+export function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      title={label}
+      onClick={() => onChange(!on)}
+      className={cx(
+        'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
+        on ? 'bg-accent' : 'bg-line',
+      )}
+    >
+      <span className={cx('inline-block h-4 w-4 rounded-full bg-white shadow transition', on ? 'translate-x-[18px] rtl:-translate-x-[18px]' : 'translate-x-0.5 rtl:-translate-x-0.5')} />
+    </button>
+  );
+}
+
 // ---------- modal ----------
 
 const FOCUSABLE =
@@ -313,7 +339,7 @@ export function Modal({
       }
       if (e.key !== 'Tab' || !panel.current) return;
       // Keep keyboard focus inside the dialog.
-      const items = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+      const items = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest('[hidden], [aria-hidden="true"], [inert]'));
       if (!items.length) return;
       const first = items[0];
       const last = items[items.length - 1];
@@ -419,9 +445,22 @@ export function Toaster() {
           className={cx(
             'animate-toast-in pointer-events-auto max-w-sm rounded-lg border px-4 py-2.5 text-sm shadow-pop',
             x.kind === 'error' ? 'border-neg/40 bg-surface text-neg' : 'border-line bg-surface text-ink',
+            x.action && 'flex items-center gap-3',
           )}
         >
-          {x.text}
+          <span className="min-w-0 flex-1">{x.text}</span>
+          {x.action && (
+            <button
+              type="button"
+              className="shrink-0 rounded-md px-2 py-1 text-sm font-semibold text-accent-ink hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+              onClick={() => {
+                dismissToast(x.id);
+                void x.action?.run();
+              }}
+            >
+              {x.action.label}
+            </button>
+          )}
         </div>
       ))}
     </div>

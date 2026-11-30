@@ -1,12 +1,15 @@
 import type { Db, Statement } from './db/types';
 import { snapshotUpsert } from './db/repo';
 import { flowSyp, flowUsd } from './cashflow';
-import type { Alert, Asset, CashFlow, Portfolio, Snapshot, Tx } from './model';
+import type { Alert, Asset, CashFlow, Portfolio, Recurring, Snapshot, Tx } from './model';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 
 export const BACKUP_APP = 'asset-tracker';
-/** 1 = v0.1 (no alerts), 2 = v0.2 (adds alerts), 3 = v0.3 (adds income & expenses). Older files can always be imported. */
-export const BACKUP_FORMAT = 3;
+/**
+ * 1 = v0.1 (no alerts), 2 = v0.2 (adds alerts), 3 = v0.3 (adds income & expenses),
+ * 4 = v0.4 (adds repeating income & expenses). Older files can always be imported.
+ */
+export const BACKUP_FORMAT = 4;
 
 export interface BackupFile {
   app: typeof BACKUP_APP;
@@ -18,6 +21,7 @@ export interface BackupFile {
   snapshots: Snapshot[];
   alerts: Alert[];
   cashflows: CashFlow[];
+  recurring: Recurring[];
   settings: Partial<Settings>;
 }
 
@@ -28,6 +32,7 @@ export function makeBackup(data: {
   snapshots: Snapshot[];
   alerts: Alert[];
   cashflows?: CashFlow[];
+  recurring?: Recurring[];
   settings: Settings;
 }): BackupFile {
   return {
@@ -40,6 +45,7 @@ export function makeBackup(data: {
     snapshots: data.snapshots,
     alerts: data.alerts,
     cashflows: data.cashflows ?? [],
+    recurring: data.recurring ?? [],
     settings: data.settings,
   };
 }
@@ -73,6 +79,7 @@ export function parseBackup(text: string): BackupFile {
     snapshots: Array.isArray(b.snapshots) ? b.snapshots : [],
     alerts: Array.isArray(b.alerts) ? b.alerts : [],
     cashflows: Array.isArray(b.cashflows) ? b.cashflows : [],
+    recurring: Array.isArray(b.recurring) ? b.recurring : [],
     settings: b.settings && typeof b.settings === 'object' ? b.settings : {},
   };
 }
@@ -84,6 +91,7 @@ export async function restoreBackup(db: Db, b: BackupFile): Promise<void> {
     { sql: 'DELETE FROM assets' },
     { sql: 'DELETE FROM snapshots' },
     { sql: 'DELETE FROM cashflows' },
+    { sql: 'DELETE FROM recurring' },
     { sql: 'DELETE FROM portfolios' },
     { sql: 'DELETE FROM alerts' },
   ];
@@ -158,13 +166,35 @@ export async function restoreBackup(db: Db, b: BackupFile): Promise<void> {
     });
   }
   const portfolioIds = new Set(b.portfolios.map((p) => p.id));
+  for (const r of b.recurring) {
+    if (!r || (r.kind !== 'income' && r.kind !== 'expense') || !(r.amount > 0) || !r.currency || !r.startDate) continue;
+    if (!portfolioIds.has(r.portfolioId) || !(r.day >= 1 && r.day <= 31)) continue;
+    st.push({
+      sql: `INSERT INTO recurring (id, portfolio_id, kind, amount, currency, category, note, day, start_date, last_date, active, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      params: [
+        r.id,
+        r.portfolioId,
+        r.kind,
+        r.amount,
+        r.currency,
+        r.category || 'other',
+        r.note ?? '',
+        Math.round(r.day),
+        r.startDate,
+        r.lastDate ?? null,
+        r.active === false ? 0 : 1,
+        r.createdAt || new Date().toISOString(),
+      ],
+    });
+  }
   for (const f of b.cashflows) {
     // Skip broken rows instead of failing the whole import.
     if (!f || (f.kind !== 'income' && f.kind !== 'expense') || !(f.amount > 0) || !f.date || !f.currency) continue;
     if (!portfolioIds.has(f.portfolioId)) continue;
     st.push({
-      sql: `INSERT INTO cashflows (id, portfolio_id, kind, date, amount, currency, category, usd_rate, syp_rate, note, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      sql: `INSERT INTO cashflows (id, portfolio_id, kind, date, amount, currency, category, usd_rate, syp_rate, note, recurring_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       params: [
         f.id,
         f.portfolioId,
@@ -176,6 +206,7 @@ export async function restoreBackup(db: Db, b: BackupFile): Promise<void> {
         f.usdRate > 0 ? f.usdRate : 1,
         f.sypRate ?? null,
         f.note ?? '',
+        f.recurringId ?? null,
         f.createdAt || new Date().toISOString(),
       ],
     });

@@ -38,6 +38,10 @@ export const en = {
     somethingWrong: 'Something went wrong',
     old: (n: string) => `${n} old`,
     browserDemo: 'Browser demo: data is saved in this browser only.',
+    undo: 'Undo',
+    deletedTx: 'Transaction deleted',
+    deletedEntry: 'Entry deleted',
+    deletedAlert: 'Alert deleted',
   },
   types: {
     gold: 'Gold',
@@ -499,6 +503,20 @@ export const en = {
       business: 'Business costs',
       other: 'Other expenses',
     },
+  },
+  recurring: {
+    title: 'Repeating every month',
+    repeat: 'Repeat every month on this day',
+    repeatHint: (day: number) =>
+      `Added automatically on day ${day} of each month. Months already past since this date are added now, at today’s rate.`,
+    every: (day: number) => `Every month on day ${day}`,
+    next: (date: string) => `Next: ${date}`,
+    on: 'Repeating',
+    off: 'Paused',
+    remove: 'Stop repeating',
+    confirmRemove: 'Stop this repeating entry? Entries it already added stay.',
+    added: (n: number) => (n === 1 ? '1 repeating entry added' : `${n} repeating entries added`),
+    badge: 'Repeats every month',
   },
   budget: {
     title: 'Monthly budget',

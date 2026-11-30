@@ -9,7 +9,7 @@ import { serial } from '../lib/serial';
 import { totalsOf } from './derived';
 import { notifyUser } from './notices';
 import { announceChange } from './sync';
-import { useStore } from './store';
+import { toastUndo, useStore } from './store';
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -75,6 +75,13 @@ export async function toggleAlert(id: number, active: boolean): Promise<void> {
 }
 
 export async function removeAlert(id: number): Promise<void> {
+  const alert = useStore.getState().alerts.find((a) => a.id === id);
   await repo.deleteAlert(await getDb(), id);
   await reloadAlerts();
+  if (!alert) return;
+  const t = MESSAGES[useStore.getState().settings.language];
+  toastUndo(t.common.deletedAlert, t.common.undo, async () => {
+    await repo.reinsertAlert(await getDb(), alert);
+    await reloadAlerts();
+  });
 }

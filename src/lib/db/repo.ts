@@ -9,6 +9,8 @@ import type {
   NewAlert,
   NewAsset,
   NewCashFlow,
+  NewRecurring,
+  Recurring,
   NewNotice,
   Notice,
   NoticeData,
@@ -132,6 +134,24 @@ export function toCashFlow(r: Row): CashFlow {
     usdRate: num(r.usd_rate) || 1,
     sypRate: numOrNull(r.syp_rate),
     note: str(r.note),
+    recurringId: numOrNull(r.recurring_id),
+    createdAt: str(r.created_at),
+  };
+}
+
+export function toRecurring(r: Row): Recurring {
+  return {
+    id: num(r.id),
+    portfolioId: num(r.portfolio_id),
+    kind: str(r.kind) === 'income' ? 'income' : 'expense',
+    amount: num(r.amount),
+    currency: str(r.currency),
+    category: str(r.category) || 'other',
+    note: str(r.note),
+    day: num(r.day),
+    startDate: str(r.start_date),
+    lastDate: r.last_date == null ? null : str(r.last_date),
+    active: num(r.active) === 1,
     createdAt: str(r.created_at),
   };
 }
@@ -169,6 +189,7 @@ export interface AllData {
   alerts: Alert[];
   cashflows: CashFlow[];
   notices: Notice[];
+  recurring: Recurring[];
 }
 
 export async function loadAll(db: Db): Promise<AllData> {
@@ -181,6 +202,7 @@ export async function loadAll(db: Db): Promise<AllData> {
   const alerts = await db.select('SELECT * FROM alerts ORDER BY id');
   const cashflows = await db.select('SELECT * FROM cashflows ORDER BY date, id');
   const notices = await loadNoticeRows(db);
+  const recurring = await db.select('SELECT * FROM recurring ORDER BY id');
   return {
     portfolios: portfolios.map(toPortfolio),
     assets: assets.map(toAsset),
@@ -191,6 +213,7 @@ export async function loadAll(db: Db): Promise<AllData> {
     alerts: alerts.map(toAlert),
     cashflows: cashflows.map(toCashFlow),
     notices,
+    recurring: recurring.map(toRecurring),
   };
 }
 
@@ -217,6 +240,15 @@ export async function updateAlert(db: Db, id: number, a: NewAlert): Promise<void
 
 export async function setAlertActive(db: Db, id: number, active: boolean): Promise<void> {
   await db.execute(`UPDATE alerts SET active = ?, state = 'armed' WHERE id = ?`, [active ? 1 : 0, id]);
+}
+
+/** Puts a deleted alert back exactly as it was (same id and state), for "Undo". */
+export async function reinsertAlert(db: Db, a: Alert): Promise<void> {
+  await db.execute(
+    `INSERT INTO alerts (id, target, condition, value, repeat, active, state, note, last_triggered_at, last_value, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [a.id, a.target, a.condition, a.value, a.repeat ? 1 : 0, a.active ? 1 : 0, a.state, a.note, a.lastTriggeredAt, a.lastValue, a.createdAt],
+  );
 }
 
 export async function deleteAlert(db: Db, id: number): Promise<void> {
@@ -268,6 +300,7 @@ export async function deletePortfolio(db: Db, id: number): Promise<void> {
     { sql: 'DELETE FROM assets WHERE portfolio_id = ?', params: [id] },
     { sql: 'DELETE FROM snapshots WHERE portfolio_id = ?', params: [id] },
     { sql: 'DELETE FROM cashflows WHERE portfolio_id = ?', params: [id] },
+    { sql: 'DELETE FROM recurring WHERE portfolio_id = ?', params: [id] },
     { sql: 'DELETE FROM portfolios WHERE id = ?', params: [id] },
   ]);
 }
@@ -355,6 +388,14 @@ export async function updateTx(db: Db, id: number, t: NewTx): Promise<void> {
   ]);
 }
 
+/** Puts a deleted transaction back exactly as it was (same id), for "Undo". */
+export async function reinsertTx(db: Db, t: Tx): Promise<void> {
+  await db.execute(
+    `INSERT INTO transactions (id, ${TX_COLS.join(', ')}, created_at) VALUES (?, ${TX_COLS.map(() => '?').join(', ')}, ?)`,
+    [t.id, ...txValues(t), t.createdAt],
+  );
+}
+
 export async function deleteTx(db: Db, id: number): Promise<void> {
   await db.execute('DELETE FROM transactions WHERE id = ?', [id]);
 }
@@ -367,12 +408,55 @@ function flowValues(f: NewCashFlow): SqlValue[] {
   return [f.portfolioId, f.kind, f.date, f.amount, f.currency, f.category, f.usdRate, f.sypRate, f.note];
 }
 
+/** The link to a repeating rule is set when an entry is added and never changed by editing it. */
+export function cashFlowInsert(f: NewCashFlow): Statement {
+  return {
+    sql: `INSERT INTO cashflows (${FLOW_COLS.join(', ')}, recurring_id) VALUES (${FLOW_COLS.map(() => '?').join(', ')}, ?)`,
+    params: [...flowValues(f), f.recurringId ?? null],
+  };
+}
+
 export async function insertCashFlow(db: Db, f: NewCashFlow): Promise<number> {
-  const r = await db.execute(
-    `INSERT INTO cashflows (${FLOW_COLS.join(', ')}) VALUES (${FLOW_COLS.map(() => '?').join(', ')})`,
-    flowValues(f),
-  );
+  const s = cashFlowInsert(f);
+  const r = await db.execute(s.sql, s.params);
   return r.lastInsertId;
+}
+
+/** Puts a deleted entry back exactly as it was (same id), for "Undo". */
+export async function reinsertCashFlow(db: Db, f: CashFlow): Promise<void> {
+  await db.execute(
+    `INSERT INTO cashflows (id, ${FLOW_COLS.join(', ')}, recurring_id, created_at) VALUES (?, ${FLOW_COLS.map(() => '?').join(', ')}, ?, ?)`,
+    [f.id, ...flowValues(f), f.recurringId, f.createdAt],
+  );
+}
+
+// ---------- repeating income & expenses ----------
+
+const REC_COLS = ['portfolio_id', 'kind', 'amount', 'currency', 'category', 'note', 'day', 'start_date', 'last_date', 'active'] as const;
+
+function recValues(r: NewRecurring): SqlValue[] {
+  return [r.portfolioId, r.kind, r.amount, r.currency, r.category, r.note, r.day, r.startDate, r.lastDate, r.active ? 1 : 0];
+}
+
+export async function insertRecurring(db: Db, r: NewRecurring): Promise<number> {
+  const res = await db.execute(
+    `INSERT INTO recurring (${REC_COLS.join(', ')}) VALUES (${REC_COLS.map(() => '?').join(', ')})`,
+    recValues(r),
+  );
+  return res.lastInsertId;
+}
+
+export async function setRecurringActive(db: Db, id: number, active: boolean): Promise<void> {
+  await db.execute('UPDATE recurring SET active = ? WHERE id = ?', [active ? 1 : 0, id]);
+}
+
+/** Stops a rule. Entries it already added stay. */
+export async function deleteRecurring(db: Db, id: number): Promise<void> {
+  await db.execute('DELETE FROM recurring WHERE id = ?', [id]);
+}
+
+export function recurringLastDate(id: number, lastDate: string): Statement {
+  return { sql: 'UPDATE recurring SET last_date = ? WHERE id = ?', params: [lastDate, id] };
 }
 
 export async function updateCashFlow(db: Db, id: number, f: NewCashFlow): Promise<void> {

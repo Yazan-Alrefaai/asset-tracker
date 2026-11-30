@@ -319,7 +319,8 @@ describe('database', () => {
     raw.run('PRAGMA foreign_keys = ON');
     const old = createSqlJsDb(raw);
     await old.batch([...MIGRATIONS.slice(0, 3).flat().map((sql) => ({ sql })), { sql: 'PRAGMA user_version = 3' }]);
-    await repo.insertCashFlow(old, salary);
+    // Written the way app 0.3 wrote it (no recurring_id column yet).
+    await old.execute(`INSERT INTO cashflows (portfolio_id, kind, date, amount, currency, category, usd_rate, syp_rate, note) VALUES (1, 'income', '2026-11-01', 900, 'USD', 'salary', 1, 153, 'November')`);
     await migrate(old);
     let all = await repo.loadAll(old);
     expect(all.cashflows).toHaveLength(1);
@@ -364,6 +365,98 @@ describe('database', () => {
     expect((await repo.loadAll(old)).snapshots[1]).toMatchObject({ costSyp: null, realizedUsd: null, realizedSyp: null });
   });
 
+  it('upgrades a version-5 database to repeating income & expenses', async () => {
+    const SQL = await initSqlJs();
+    const raw = new SQL.Database();
+    raw.run('PRAGMA foreign_keys = ON');
+    const old = createSqlJsDb(raw);
+    await old.batch([...MIGRATIONS.slice(0, 5).flat().map((sql) => ({ sql })), { sql: 'PRAGMA user_version = 5' }]);
+    await old.execute(`INSERT INTO cashflows (portfolio_id, kind, date, amount, currency, category, usd_rate, syp_rate, note) VALUES (1, 'income', '2026-11-01', 900, 'USD', 'salary', 1, 153, 'November')`);
+    await migrate(old);
+    const all = await repo.loadAll(old);
+    expect(all.recurring).toEqual([]);
+    expect(all.cashflows[0].recurringId).toBeNull();
+  });
+
+  it('saves repeating rules, links their entries, and keeps the link when an entry is edited', async () => {
+    const ruleId = await repo.insertRecurring(db, {
+      portfolioId: 1,
+      kind: 'expense',
+      amount: 25,
+      currency: 'USD',
+      category: 'bills',
+      note: 'Internet',
+      day: 31,
+      startDate: '2026-10-31',
+      lastDate: '2026-10-31',
+      active: true,
+    });
+    const flowId = await repo.insertCashFlow(db, { ...salary, kind: 'expense', category: 'bills', amount: 25, recurringId: ruleId });
+    await repo.updateCashFlow(db, flowId, { ...salary, kind: 'expense', category: 'bills', amount: 27 });
+    await db.batch([repo.recurringLastDate(ruleId, '2026-11-30')]);
+    await repo.setRecurringActive(db, ruleId, false);
+    let all = await repo.loadAll(db);
+    expect(all.recurring[0]).toMatchObject({ id: ruleId, day: 31, note: 'Internet', lastDate: '2026-11-30', active: false });
+    expect(all.cashflows[0]).toMatchObject({ amount: 27, recurringId: ruleId });
+
+    // Deleting the rule stops it; entries it added stay.
+    await repo.deleteRecurring(db, ruleId);
+    all = await repo.loadAll(db);
+    expect(all.recurring).toEqual([]);
+    expect(all.cashflows).toHaveLength(1);
+  });
+
+  it('rejects impossible repeating rules', async () => {
+    const ok = { portfolioId: 1, kind: 'income' as const, amount: 1, currency: 'USD', category: 'salary', note: '', day: 1, startDate: '2026-11-01', lastDate: null, active: true };
+    await expect(repo.insertRecurring(db, { ...ok, day: 0 })).rejects.toThrow();
+    await expect(repo.insertRecurring(db, { ...ok, day: 32 })).rejects.toThrow();
+    await expect(repo.insertRecurring(db, { ...ok, amount: 0 })).rejects.toThrow();
+    await expect(repo.insertRecurring(db, { ...ok, portfolioId: 99 })).rejects.toThrow();
+  });
+
+  it('puts deleted rows back exactly as they were (undo)', async () => {
+    const assetId = await repo.insertAsset(db, {
+      portfolioId: 1, type: 'cash', name: 'Dollars', symbol: 'USD', unit: 'unit', unitGrams: null, purity: null, form: '',
+      priceCurrency: null, manualPrice: null, useManualPrice: false, location: '', notes: '', archived: false,
+    });
+    await repo.insertTx(db, { assetId, kind: 'buy', date: '2026-11-01', quantity: 5, price: 1, currency: 'USD', fees: 0, usdRate: 1, sypRate: 150, notes: 'x' });
+    await repo.insertCashFlow(db, { ...salary, recurringId: 7 });
+    await repo.insertAlert(db, { target: 'metal:XAU', condition: 'above', value: 4000, repeat: true, note: 'n' });
+    const before = await repo.loadAll(db);
+    const [tx] = before.txs;
+    const [flow] = before.cashflows;
+    const [alert] = before.alerts;
+
+    await repo.deleteTx(db, tx.id);
+    await repo.deleteCashFlow(db, flow.id);
+    await repo.deleteAlert(db, alert.id);
+    await repo.reinsertTx(db, tx);
+    await repo.reinsertCashFlow(db, flow);
+    await repo.reinsertAlert(db, alert);
+
+    const after = await repo.loadAll(db);
+    expect(after.txs).toEqual(before.txs);
+    expect(after.cashflows).toEqual(before.cashflows);
+    expect(after.alerts).toEqual(before.alerts);
+  });
+
+  it('round-trips repeating rules and entry links through a backup', async () => {
+    const ruleId = await repo.insertRecurring(db, {
+      portfolioId: 2, kind: 'income', amount: 900, currency: 'USD', category: 'salary', note: '', day: 1,
+      startDate: '2026-11-01', lastDate: '2026-11-01', active: true,
+    });
+    await repo.insertCashFlow(db, { ...salary, portfolioId: 2, recurringId: ruleId });
+    const all = await repo.loadAll(db);
+    const text = JSON.stringify(makeBackup({ ...all, txs: all.txs, settings: DEFAULT_SETTINGS }));
+    const other = await freshDb();
+    await migrate(other);
+    await restoreBackup(other, parseBackup(text));
+    const restored = await repo.loadAll(other);
+    expect(restored.recurring).toEqual(all.recurring);
+    expect(restored.cashflows).toEqual(all.cashflows);
+    expect(parseBackup(JSON.stringify({ app: 'asset-tracker', format: 3, portfolios: [], assets: [], transactions: [] })).recurring).toEqual([]);
+  });
+
   it('keeps only the newest notifications', async () => {
     for (let i = 1; i <= repo.NOTICE_LIMIT + 5; i++) {
       await repo.insertNotice(db, { kind: 'price', title: `n${i}`, body: '', refId: null, data: null });
@@ -390,6 +483,6 @@ describe('database', () => {
       cashflows: [good, { ...good, id: 8, amount: 0 }, { ...good, id: 9, kind: 'x' }, { ...good, id: 10, portfolioId: 5 }, null],
     });
     await restoreBackup(db, parseBackup(text));
-    expect((await repo.loadAll(db)).cashflows).toEqual([good]);
+    expect((await repo.loadAll(db)).cashflows).toEqual([{ ...good, recurringId: null }]);
   });
 });

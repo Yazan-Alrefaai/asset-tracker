@@ -7,12 +7,13 @@ import { todayLocal } from '../lib/dates';
 import { parseNum, toInput } from '../lib/format';
 import type { CashFlow, FlowKind, NewCashFlow } from '../lib/model';
 import { addCashFlow, editCashFlow } from '../state/actions';
+import { addRepeatingFlow } from '../state/recurring';
 import { portfolioName, useMarket } from '../state/derived';
 import { errorText, toast, useStore } from '../state/store';
 import { currencyName } from './assetText';
 import { categoryLabel } from './flowText';
 import { useFmt } from './Money';
-import { Button, Field, Modal, NumberInput, Segmented, Select, TextArea, TextInput } from './ui';
+import { Button, Checkbox, Field, Modal, NumberInput, Segmented, Select, TextArea, TextInput } from './ui';
 
 const CUSTOM = '__custom__';
 export const MAX_CATEGORY_LENGTH = 60;
@@ -54,6 +55,7 @@ export function FlowForm({ onClose, kind: initialKind = 'expense', flow, copyOf,
   const [usdRateTouched, setUsdRateTouched] = useState(!!flow);
   const [sypRateStr, setSypRateStr] = useState(() => (flow ? toInput(flow.sypRate, 4) : toInput(m.sypSell, 2)));
   const [note, setNote] = useState(src?.note ?? '');
+  const [repeat, setRepeat] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
@@ -111,6 +113,7 @@ export function FlowForm({ onClose, kind: initialKind = 'expense', flow, copyOf,
     setSaving(true);
     try {
       if (flow) await editCashFlow(flow.id, data);
+      else if (repeat) await addRepeatingFlow(data);
       else await addCashFlow(data);
       onClose();
     } catch (err) {
@@ -251,6 +254,13 @@ export function FlowForm({ onClose, kind: initialKind = 'expense', flow, copyOf,
         <Field label={t.cashflow.form.note} optional className="col-span-2">
           {(id) => <TextArea id={id} value={note} placeholder={kind === 'income' ? t.cashflow.form.notePlaceholderIncome : t.cashflow.form.notePlaceholderExpense} onChange={(e) => setNote(e.target.value)} />}
         </Field>
+
+        {!flow && (
+          <div className="col-span-2">
+            <Checkbox checked={repeat} onChange={setRepeat} label={t.recurring.repeat} />
+            {repeat && date && <p className="mt-1 ps-6 text-xs text-muted">{t.recurring.repeatHint(Number(date.slice(8, 10)))}</p>}
+          </div>
+        )}
       </div>
 
       {money && usdValue != null && (

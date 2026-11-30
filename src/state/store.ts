@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Alert, Asset, CashFlow, Notice, Portfolio, Quote, Snapshot, Tx } from '../lib/model';
+import type { Alert, Asset, CashFlow, Notice, Portfolio, Quote, Recurring, Snapshot, Tx } from '../lib/model';
 import type { SpCity } from '../lib/prices/sptoday';
 import { DEFAULT_SETTINGS, initialLanguage, readUiCache, type Settings } from '../lib/settings';
 
@@ -18,6 +18,8 @@ export interface Toast {
   id: number;
   text: string;
   kind: 'ok' | 'error';
+  /** One button on the toast, e.g. "Undo". */
+  action?: { label: string; run: () => void | Promise<void> };
 }
 
 export interface AppState {
@@ -32,6 +34,7 @@ export interface AppState {
   cashflows: CashFlow[];
   /** Notification history, newest first. */
   notices: Notice[];
+  recurring: Recurring[];
   quotes: Record<string, Quote>;
   status: Record<PriceGroup, GroupStatus>;
   spCities: SpCity[];
@@ -58,6 +61,7 @@ export const useStore = create<AppState>(() => ({
   alerts: [],
   cashflows: [],
   notices: [],
+  recurring: [],
   quotes: {},
   status: { metals: idle(), syp: idle(), crypto: idle(), stocks: idle(), fx: idle() },
   spCities: [],
@@ -68,10 +72,19 @@ export const useStore = create<AppState>(() => ({
 
 let toastSeq = 0;
 
-export function toast(text: string, kind: Toast['kind'] = 'ok', ms = 4500): void {
+export function dismissToast(id: number): void {
+  useStore.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+}
+
+export function toast(text: string, kind: Toast['kind'] = 'ok', ms = 4500, action?: Toast['action']): void {
   const id = ++toastSeq;
-  useStore.setState((s) => ({ toasts: [...s.toasts, { id, text, kind }] }));
-  setTimeout(() => useStore.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), ms);
+  useStore.setState((s) => ({ toasts: [...s.toasts, { id, text, kind, action }] }));
+  setTimeout(() => dismissToast(id), ms);
+}
+
+/** "Deleted" with an Undo button for 8 seconds. */
+export function toastUndo(text: string, undoLabel: string, undo: () => Promise<void>): void {
+  toast(text, 'ok', 8000, { label: undoLabel, run: undo });
 }
 
 export function errorText(e: unknown): string {

@@ -1,4 +1,4 @@
-import { Copy, Download, Minus, Pencil, PiggyBank, Plus, Receipt, Trash2, X } from 'lucide-react';
+import { Copy, Download, Minus, Pencil, PiggyBank, Plus, Receipt, Repeat, Trash2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { BudgetForm } from '../components/BudgetForm';
 import { CashflowChart, EXPENSE_COLOR, INCOME_COLOR } from '../components/CashflowChart';
@@ -6,7 +6,7 @@ import { FlowForm, type FlowFormProps } from '../components/FlowForm';
 import { categoryLabel } from '../components/flowText';
 import { PageHeader, PrivacyToggle } from '../components/Layout';
 import { Dual, Pnl, useFmt } from '../components/Money';
-import { Badge, Button, Card, ConfirmModal, EmptyState, IconButton, Segmented, Select, cx } from '../components/ui';
+import { Badge, Button, Card, ConfirmModal, EmptyState, IconButton, Segmented, Select, Switch, cx } from '../components/ui';
 import { useT } from '../i18n';
 import { cashflowsCsv } from '../lib/backup';
 import { budgetStatus, daysLeftInMonth } from '../lib/budget';
@@ -30,7 +30,9 @@ import {
 } from '../lib/cashflow';
 import { todayLocal } from '../lib/dates';
 import { fmtMonth, fmtPct } from '../lib/format';
-import type { CashFlow, FlowKind } from '../lib/model';
+import type { CashFlow, FlowKind, Recurring } from '../lib/model';
+import { nextDate } from '../lib/recurring';
+import { removeRecurring, toggleRecurring } from '../state/recurring';
 import { removeCashFlow } from '../state/actions';
 import { portfolioName, useMarket } from '../state/derived';
 import { saveTextFile } from '../state/files';
@@ -105,6 +107,60 @@ function BudgetCard({ month, onEdit }: { month: string; onEdit: () => void }) {
         {isThisMonth && <span className="text-muted">{t.budget.daysLeft(daysLeftInMonth(today))}</span>}
       </div>
     </div>
+  );
+}
+
+function RecurringCard() {
+  const t = useT();
+  const f = useFmt();
+  const rules = useStore((s) => s.recurring);
+  const portfolios = useStore((s) => s.portfolios);
+  const [toRemove, setToRemove] = useState<Recurring | null>(null);
+  if (!rules.length) return null;
+  return (
+    <Card title={t.recurring.title} className="mt-4" bodyClassName="p-0 pt-2">
+      <ul>
+        {rules.map((r) => {
+          const income = r.kind === 'income';
+          return (
+            <li key={r.id} className={cx('flex flex-wrap items-center gap-3 border-t border-line px-5 py-3 first:border-t-0', !r.active && 'opacity-60')}>
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-ink-2" aria-hidden>
+                <Repeat className="h-4 w-4" />
+              </span>
+              <div className="min-w-[200px] flex-1">
+                <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: income ? INCOME_COLOR : EXPENSE_COLOR }} aria-hidden />
+                  {categoryLabel(r.kind, r.category, t)}
+                  {r.note && <span className="font-normal text-muted">· {r.note}</span>}
+                </div>
+                <div className="mt-0.5 text-xs text-muted">
+                  {t.recurring.every(r.day)}
+                  {r.active && <> · {t.recurring.next(f.date(nextDate(r)))}</>}
+                  {portfolios.length > 1 && <> · {portfolioName(portfolios.find((p) => p.id === r.portfolioId), t)}</>}
+                </div>
+              </div>
+              <span className={cx('tnum text-sm font-medium', income ? 'text-pos' : 'text-ink')}>
+                {f.money(income ? r.amount : -r.amount, r.currency, { sign: true })}
+              </span>
+              <Badge tone={r.active ? 'pos' : 'neutral'}>{r.active ? t.recurring.on : t.recurring.off}</Badge>
+              <Switch on={r.active} onChange={(v) => void toggleRecurring(r.id, v)} label={r.active ? t.recurring.on : t.recurring.off} />
+              <IconButton label={t.recurring.remove} className="hover:text-neg" onClick={() => setToRemove(r)}>
+                <Trash2 className="h-4 w-4" />
+              </IconButton>
+            </li>
+          );
+        })}
+      </ul>
+      <ConfirmModal
+        open={!!toRemove}
+        message={t.recurring.confirmRemove}
+        confirmLabel={t.recurring.remove}
+        onClose={() => setToRemove(null)}
+        onConfirm={async () => {
+          if (toRemove) await removeRecurring(toRemove.id);
+        }}
+      />
+    </Card>
   );
 }
 
@@ -246,6 +302,7 @@ function FlowRow({
         <div className="flex items-center gap-2 text-sm text-ink">
           <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: income ? INCOME_COLOR : EXPENSE_COLOR }} aria-hidden />
           <span className="truncate">{categoryLabel(x.kind, x.category, t)}</span>
+          {x.recurringId != null && <Repeat className="h-3.5 w-3.5 shrink-0 text-muted" aria-label={t.recurring.badge} />}
           <Badge>{income ? t.cashflow.income : t.cashflow.expense}</Badge>
         </div>
       </td>
@@ -290,7 +347,6 @@ export function CashflowPage() {
   const [kindFilter, setKindFilter] = useState<FlowKind | 'all'>('all');
   const [category, setCategory] = useState<{ kind: FlowKind; name: string } | null>(null);
   const [form, setForm] = useState<Omit<FlowFormProps, 'onClose'> | null>(null);
-  const [toDelete, setToDelete] = useState<CashFlow | null>(null);
   const [limit, setLimit] = useState(PAGE);
   const [editingBudget, setEditingBudget] = useState(false);
   const hasBudget = useStore((s) => s.settings.budgetMonthly != null);
@@ -355,20 +411,6 @@ export function CashflowPage() {
     <>
       {form && <FlowForm {...form} onClose={() => setForm(null)} />}
       {editingBudget && <BudgetForm onClose={() => setEditingBudget(false)} />}
-      <ConfirmModal
-        open={!!toDelete}
-        message={t.cashflow.confirmDelete}
-        confirmLabel={t.common.delete}
-        onClose={() => setToDelete(null)}
-        onConfirm={async () => {
-          if (!toDelete) return;
-          try {
-            await removeCashFlow(toDelete.id);
-          } catch (e) {
-            toast(`${t.common.somethingWrong}: ${errorText(e)}`, 'error');
-          }
-        }}
-      />
     </>
   );
 
@@ -433,6 +475,7 @@ export function CashflowPage() {
       {sypMissing && <p className="mt-2 text-xs text-warn">{t.cashflow.noSypRate}</p>}
 
       <BudgetCard month={period.kind === 'month' ? period.key : thisMonth} onEdit={() => setEditingBudget(true)} />
+      <RecurringCard />
 
       <Card title={t.cashflow.chartTitle} className="mt-4">
         <CashflowChart points={series} currency={chartCurrency} />
@@ -516,7 +559,7 @@ export function CashflowPage() {
                     showPortfolio={portfolios.length > 1}
                     onEdit={() => setForm({ flow: x })}
                     onCopy={() => setForm({ copyOf: x })}
-                    onDelete={() => setToDelete(x)}
+                    onDelete={() => void removeCashFlow(x.id)}
                   />
                 ))}
               </tbody>

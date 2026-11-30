@@ -187,22 +187,20 @@ export function TxForm({
         </Field>
 
         <Field
-          label={
-            <span className="flex items-center justify-between gap-2">
-              <span>{mode === 'unit' ? t.txForm.perUnit(unit) : kind === 'buy' ? t.txForm.totalPaid : t.txForm.totalReceived}</span>
-              <Segmented
-                size="sm"
-                value={mode}
-                onChange={(v) => {
-                  if (q && p != null) setPriceStr(toInput(v === 'total' ? p * q : p / q, 6));
-                  setMode(v);
-                }}
-                options={[
-                  { value: 'unit', label: t.txForm.modeUnit(unit) },
-                  { value: 'total', label: t.txForm.total },
-                ]}
-              />
-            </span>
+          label={mode === 'unit' ? t.txForm.perUnit(unit) : kind === 'buy' ? t.txForm.totalPaid : t.txForm.totalReceived}
+          aside={
+            <Segmented
+              size="sm"
+              value={mode}
+              onChange={(v) => {
+                if (q && p != null) setPriceStr(toInput(v === 'total' ? p * q : p / q, 6));
+                setMode(v);
+              }}
+              options={[
+                { value: 'unit', label: t.txForm.modeUnit(unit) },
+                { value: 'total', label: t.txForm.total },
+              ]}
+            />
           }
           error={errors.price}
         >
