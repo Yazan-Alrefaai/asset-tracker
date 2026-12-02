@@ -1,5 +1,6 @@
 import { buildMarket } from '../lib/calc/market';
 import { computeHolding, summarize, type Holding } from '../lib/calc/portfolio';
+import { DAY_CHECK_MS, dailyOnce, startTicker } from '../lib/daily';
 import { todayLocal } from '../lib/dates';
 import { getDb } from '../lib/db';
 import { MIGRATIONS, migrate, schemaVersion, upgradeBackupStamp } from '../lib/db/migrations';
@@ -83,12 +84,17 @@ async function doBoot(): Promise<void> {
     writeUiCache(settings);
     startPriceEngine(afterPrices);
     scheduleAlertCheck(3000);
-    void runRecurring().finally(() => void checkBudget());
+    void checkBudget();
+    // Keeps working while the app stays open for days: a daily copy (desktop) and repeating entries,
+    // checked every few minutes and not tied to price updates (so they also happen offline).
+    startTicker(DAY_CHECK_MS, () => {
+      void runRecurring();
+      if (isTauri) void backupToday();
+    });
     watchTray();
     void syncKeepInTray(settings.keepInTray);
     void onTrayRefresh(() => refreshPrices());
     void reopenWidgets();
-    void dailyBackup();
   } catch (e) {
     useStore.setState({ bootError: errorText(e) });
   }
@@ -236,6 +242,23 @@ export async function addCashFlow(f: NewCashFlow): Promise<number> {
   return id;
 }
 
+/** Adds imported entries in one transaction, with Undo that removes exactly those entries. */
+export async function importCashFlows(add: NewCashFlow[]): Promise<number> {
+  if (!add.length) return 0;
+  const db = await getDb();
+  const [{ maxId }] = await db.select<{ maxId: number }>('SELECT COALESCE(MAX(id), 0) AS maxId FROM cashflows');
+  await db.batch(add.map(repo.cashFlowInsert));
+  const ids = (await db.select<{ id: number }>('SELECT id FROM cashflows WHERE id > ? ORDER BY id LIMIT ?', [maxId, add.length])).map((r) => r.id);
+  await reloadData();
+  if (add.some((f) => f.kind === 'expense')) void checkBudget();
+  const t = MESSAGES[useStore.getState().settings.language];
+  toastUndo(t.importFlows.added(ids.length), t.common.undo, async () => {
+    await db.batch(ids.map((id) => ({ sql: 'DELETE FROM cashflows WHERE id = ?', params: [id] })));
+    await reloadData();
+  });
+  return ids.length;
+}
+
 export async function editCashFlow(id: number, f: NewCashFlow): Promise<void> {
   await repo.updateCashFlow(await getDb(), id, f);
   await reloadData();
@@ -308,18 +331,19 @@ export async function recordSnapshots(): Promise<void> {
 
 // ---------- backups ----------
 
-/** Desktop app: one database copy per day in the data folder (last 14 kept). */
-async function dailyBackup(): Promise<void> {
-  if (!isTauri) return;
-  const today = todayLocal();
-  if (useStore.getState().settings.lastBackupDate === today) return;
-  try {
+/**
+ * Desktop app: one database copy per day in the data folder (last 14 kept). The day is recorded
+ * only after the copy succeeds, so a failed copy is tried again at the next check.
+ */
+const backupToday = dailyOnce({
+  today: todayLocal,
+  lastDone: () => useStore.getState().settings.lastBackupDate,
+  run: async () => {
+    const day = todayLocal();
     await backupNow();
-    await saveSettings({ lastBackupDate: today });
-  } catch {
-    /* not critical */
-  }
-}
+    await saveSettings({ lastBackupDate: day });
+  },
+});
 
 export async function backupNow(): Promise<string> {
   const { invoke } = await import('@tauri-apps/api/core');

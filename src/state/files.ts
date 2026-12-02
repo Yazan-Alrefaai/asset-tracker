@@ -27,7 +27,7 @@ export async function saveTextFile(defaultName: string, text: string, ext: 'json
   return true;
 }
 
-export async function openTextFile(ext: 'json'): Promise<string | null> {
+export async function openTextFile(ext: 'json' | 'csv'): Promise<string | null> {
   if (isTauri) {
     const [{ open }, { readTextFile }] = await Promise.all([
       import('@tauri-apps/plugin-dialog'),
@@ -40,7 +40,7 @@ export async function openTextFile(ext: 'json'): Promise<string | null> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = `.${ext},application/json`;
+    input.accept = ext === 'csv' ? '.csv,text/csv' : '.json,application/json';
     input.onchange = () => {
       const file = input.files?.[0];
       if (!file) return resolve(null);

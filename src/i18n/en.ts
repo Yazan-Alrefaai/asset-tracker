@@ -526,6 +526,31 @@ export const en = {
     added: (n: number) => (n === 1 ? '1 repeating entry added' : `${n} repeating entries added`),
     badge: 'Repeats every month',
   },
+  importFlows: {
+    button: 'Import (.csv)',
+    title: 'Import income & expenses',
+    toAdd: (n: number) => (n === 1 ? '1 entry will be added' : `${n} entries will be added`),
+    duplicates: (n: number) => (n === 1 ? '1 entry is already in the app and will be skipped' : `${n} entries are already in the app and will be skipped`),
+    problems: (n: number) => (n === 1 ? '1 row could not be read' : `${n} rows could not be read`),
+    row: (n: number) => `Row ${n}`,
+    more: (n: number) => `and ${n} more`,
+    reasons: {
+      date: 'the date must look like 2026-12-02',
+      kind: 'the kind must be income or expense',
+      amount: 'the amount must be a number above 0',
+      currency: 'the currency must be a code like USD or SYP',
+      rate: 'the USD rate is missing for this currency',
+    },
+    unknownPortfolio: (names: string) => `Portfolio not found: ${names}. Add those entries to:`,
+    preview: 'First entries',
+    confirm: (n: number) => (n === 1 ? 'Add 1 entry' : `Add ${n} entries`),
+    nothingNew: 'Nothing new to add: everything in this file is already in the app.',
+    added: (n: number) => (n === 1 ? '1 entry imported' : `${n} entries imported`),
+    encoding:
+      'This file is not saved as UTF-8, so Arabic text would come out garbled. In Excel choose File → Save As → “CSV UTF-8 (Comma delimited)” and import that file.',
+    notOurs:
+      'This doesn’t look like an income & expenses file from Asset Tracker. It needs date, kind, amount and currency columns, like the file from Export (.csv).',
+  },
   budget: {
     title: 'Monthly budget',
     set: 'Set monthly budget',

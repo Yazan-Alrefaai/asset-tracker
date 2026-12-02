@@ -42,6 +42,12 @@ jobs:
           workspaces: './src-tauri -> target'
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      # Fails on known vulnerabilities. "Unmaintained"/"unsound" warnings are printed but don't fail:
+      # as of Dec 2026 they are all Linux-only (GTK/DBus) or not used in the Mac and Windows apps.
+      - run: cargo audit --file src-tauri/Cargo.lock
 
   # The browser demo driven like a user (fixed prices, fresh storage per test).
   e2e:

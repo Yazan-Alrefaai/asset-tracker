@@ -24,7 +24,8 @@ Record what you paid, see **live prices**, and see your **profit/loss in US doll
 - **Dashboard**: total value, allocation, value over time, and all holdings.
 - **Your own price** for anything (property, a car, a business share, or the local price of an item).
 - **Arabic and English**, right-to-left layout, dark and light themes, and a "hide numbers" button.
-- **Backups**: an automatic daily copy, JSON export/import, and CSV export for Excel (transactions, and income & expenses).
+- **Backups**: an automatic daily copy (also while the app stays open for days), a copy before each database upgrade, JSON export/import, and CSV export for Excel (transactions, and income & expenses).
+- **Import income & expenses** from the app's own CSV export, even after editing it in Excel: a preview first, entries already in the app are skipped, and Undo.
 
 New in 0.2:
 
@@ -114,7 +115,8 @@ MIT. Contributions are welcome.
 - **سجل الإشعارات**: تُحفظ كل التنبيهات وتحذيرات الميزانية مع عدّاد لغير المقروء.
 - **الدخل والمصاريف**: سجّل الراتب والإيجار ومصروف البيت والفواتير وفئاتك الخاصة، واعرف كم دخل وكم صرفت وكم وفّرت كل شهر بالدولار والليرة حسب سعر كل يوم، مع رسم لآخر 12 شهراً وتوزيع حسب الفئة.
 - **عربي وإنكليزي**، من اليمين لليسار، وضع داكن وفاتح، وزر لإخفاء الأرقام.
-- **نسخ احتياطي**: نسخة تلقائية يومية، وتصدير واستيراد JSON، وتصدير CSV لبرنامج Excel.
+- **نسخ احتياطي**: نسخة تلقائية يومية (حتى لو بقي التطبيق مفتوحاً أياماً)، ونسخة قبل كل تحديث لقاعدة البيانات، وتصدير واستيراد JSON، وتصدير CSV لبرنامج Excel.
+- **استيراد الدخل والمصاريف** من ملف CSV المُصدَّر من التطبيق، حتى بعد تعديله في Excel: معاينة أولاً، وتخطّي ما هو موجود، وإمكانية التراجع.
 - **جديد في 0.2**:
   - **تنبيهات الأسعار**: إشعار عندما يتجاوز الذهب أو سعر الدولار أو عملة رقمية أو سهم أو قيمة أصولك سعراً تختاره.
   - **الأسعار في شريط القوائم** على الماك (وقرب الساعة على ويندوز). عند إغلاق النافذة يبقى التطبيق يعمل هناك لتستمر التنبيهات.

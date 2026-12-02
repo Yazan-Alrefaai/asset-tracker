@@ -165,3 +165,57 @@ test('holdings can be sorted by clicking the column headers', async ({ page }) =
   await page.getByRole('button', { name: 'Asset', exact: true }).click();
   await expect.poll(names).toEqual(['Big bar', 'Small ring']); // A → Z
 });
+
+test('import: export, delete, import back — with a preview, and nothing doubled', async ({ page }) => {
+  await openApp(page, '#/cashflow');
+  for (const [amount, note] of [
+    ['900', 'راتب, "تشرين"'],
+    ['12.5', 'Bread'],
+  ]) {
+    await page.getByRole('button', { name: amount === '900' ? 'Add income' : 'Add expense' }).first().click();
+    const form = page.getByRole('dialog');
+    await form.getByLabel('Amount').fill(amount);
+    await form.getByLabel('Note').fill(note);
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toBeHidden();
+  }
+
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export (.csv)' }).click();
+  const file = await (await downloading).path();
+
+  // Delete both, then bring them back from the file.
+  for (const note of ['Bread', 'راتب, "تشرين"']) {
+    await page.getByRole('row', { name: new RegExp(note.split(',')[0]) }).getByRole('button', { name: 'Delete' }).click();
+  }
+  await expect(page.getByText('No income or expenses yet')).toBeVisible();
+
+  const choosing = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Import (.csv)' }).click();
+  await (await choosing).setFiles(file);
+  const preview = page.getByRole('dialog', { name: 'Import income & expenses' });
+  await expect(preview.getByText('2 entries will be added')).toBeVisible();
+  await preview.getByRole('button', { name: 'Add 2 entries' }).click();
+  await expect(page.getByText('2 entries imported')).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'راتب, "تشرين"' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Bread' })).toBeVisible();
+
+  // The same file again: everything is already there.
+  const again = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Import (.csv)' }).click();
+  await (await again).setFiles(file);
+  await expect(preview.getByText('Nothing new to add')).toBeVisible();
+  await expect(preview.getByText('2 entries are already in the app and will be skipped')).toBeVisible();
+  await expect(preview.getByRole('button', { name: /^Add/ })).toBeDisabled();
+});
+
+test('import: a file saved in another encoding is refused with a clear message', async ({ page }) => {
+  await openApp(page, '#/cashflow');
+  const choosing = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Import (.csv)' }).click();
+  // "راتب" in Windows-1256 (what Excel's plain "CSV" save writes for Arabic), not UTF-8.
+  const bytes = Buffer.concat([Buffer.from('date,kind,category,amount,currency\n2026-11-01,income,'), Buffer.from([0xd1, 0xc7, 0xca, 0xc8]), Buffer.from(',900,USD\n')]);
+  await (await choosing).setFiles({ name: 'excel.csv', mimeType: 'text/csv', buffer: bytes });
+  await expect(page.getByText('This file is not saved as UTF-8')).toBeVisible();
+  await expect(page.getByRole('dialog')).toBeHidden();
+});

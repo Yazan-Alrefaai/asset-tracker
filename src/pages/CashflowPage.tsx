@@ -1,8 +1,10 @@
-import { Copy, Download, Minus, Pencil, PiggyBank, Plus, Receipt, Repeat, Search, Trash2, X } from 'lucide-react';
+import { Copy, Download, Minus, Pencil, PiggyBank, Plus, Receipt, Repeat, Search, Trash2, Upload, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { BudgetForm } from '../components/BudgetForm';
 import { CashflowChart, EXPENSE_COLOR, INCOME_COLOR } from '../components/CashflowChart';
 import { FlowForm, type FlowFormProps } from '../components/FlowForm';
+import { ImportFlowsDialog } from '../components/ImportFlowsDialog';
+import { looksGarbled } from '../lib/csv';
 import { categoryLabel } from '../components/flowText';
 import { PageHeader, PrivacyToggle } from '../components/Layout';
 import { Dual, Pnl, useFmt } from '../components/Money';
@@ -36,7 +38,7 @@ import { nextDate } from '../lib/recurring';
 import { removeRecurring, toggleRecurring } from '../state/recurring';
 import { removeCashFlow } from '../state/actions';
 import { portfolioName, useMarket } from '../state/derived';
-import { saveTextFile } from '../state/files';
+import { openTextFile, saveTextFile } from '../state/files';
 import { errorText, toast, useStore } from '../state/store';
 import { PortfolioFilter } from './Dashboard';
 
@@ -351,6 +353,20 @@ export function CashflowPage() {
   const [limit, setLimit] = useState(PAGE);
   const [editingBudget, setEditingBudget] = useState(false);
   const [query, setQuery] = useState('');
+  const [importText, setImportText] = useState<string | null>(null);
+
+  async function chooseImport() {
+    const text = await openTextFile('csv');
+    if (!text) return;
+    if (looksGarbled(text)) toast(t.importFlows.encoding, 'error', 12_000);
+    else setImportText(text);
+  }
+
+  const importButton = (
+    <Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} onClick={() => void chooseImport().catch((e) => toast(errorText(e), 'error'))}>
+      {t.importFlows.button}
+    </Button>
+  );
   const hasBudget = useStore((s) => s.settings.budgetMonthly != null);
 
   const inPortfolio = useMemo(() => filterFlows(flows, { portfolioId: portfolioFilter, period: { kind: 'all' } }), [flows, portfolioFilter]);
@@ -414,6 +430,7 @@ export function CashflowPage() {
     <>
       {form && <FlowForm {...form} onClose={() => setForm(null)} />}
       {editingBudget && <BudgetForm onClose={() => setEditingBudget(false)} />}
+      {importText != null && <ImportFlowsDialog text={importText} onClose={() => setImportText(null)} />}
     </>
   );
 
@@ -422,7 +439,17 @@ export function CashflowPage() {
       <>
         <PageHeader title={t.cashflow.title}>{addButtons}</PageHeader>
         <Card>
-          <EmptyState icon={<Receipt className="h-10 w-10" />} title={t.cashflow.emptyTitle} body={t.cashflow.emptyBody} action={<div className="flex gap-2">{addButtons}</div>} />
+          <EmptyState
+            icon={<Receipt className="h-10 w-10" />}
+            title={t.cashflow.emptyTitle}
+            body={t.cashflow.emptyBody}
+            action={
+              <div className="flex flex-wrap justify-center gap-2">
+                {addButtons}
+                {importButton}
+              </div>
+            }
+          />
         </Card>
         {modals}
       </>
@@ -537,6 +564,7 @@ export function CashflowPage() {
             <Button size="sm" icon={<Download className="h-3.5 w-3.5" />} disabled={!listed.length} onClick={() => void exportCsv().catch((e) => toast(errorText(e), 'error'))}>
               {t.cashflow.exportCsv}
             </Button>
+            {importButton}
           </>
         }
       >
