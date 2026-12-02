@@ -150,13 +150,13 @@ export function SettingsPage() {
             />
           </Row>
           <Row label={t.settings.showOldSyp}>
-            <Checkbox checked={s.showOldSyp} onChange={(v) => void saveSettings({ showOldSyp: v })} label="" />
+            <Checkbox checked={s.showOldSyp} onChange={(v) => void saveSettings({ showOldSyp: v })} label="" name={t.settings.showOldSyp} />
           </Row>
         </Card>
 
         <Card title={t.settings.alertsSection}>
           <Row label={t.settings.notifications}>
-            <Checkbox checked={s.notifications} onChange={(v) => void saveSettings({ notifications: v })} label="" />
+            <Checkbox checked={s.notifications} onChange={(v) => void saveSettings({ notifications: v })} label="" name={t.settings.notifications} />
           </Row>
           {isTauri && (
             <div className="border-t border-line py-3">

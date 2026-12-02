@@ -12,6 +12,8 @@ export default defineConfig({
     locale: 'en-US',
     timezoneId: 'Asia/Damascus',
     colorScheme: 'dark',
+    // No animations: tests (and contrast checks) see the final state, never a fade in progress.
+    reducedMotion: 'reduce',
     trace: 'retain-on-failure',
   },
   webServer: {

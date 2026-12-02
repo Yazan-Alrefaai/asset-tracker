@@ -4,8 +4,9 @@ import { useT } from '../i18n';
 import { isTauri } from '../lib/platform';
 import { useMarket } from '../state/derived';
 import { refreshPrices } from '../state/prices';
-import { go, type Route } from '../state/router';
+import type { Route } from '../state/router';
 import { PRICE_GROUPS, useStore } from '../state/store';
+import { ErrorBoundary } from './ErrorBoundary';
 import { Flash, useFmt } from './Money';
 import { Skeleton, Toaster, cx } from './ui';
 
@@ -123,9 +124,10 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
           <NavItem href="#/settings" active={route.name === 'settings'} icon={<Settings className="h-4 w-4" />} label={t.nav.settings} />
         </nav>
         <div className="mt-auto space-y-3 border-t border-line px-4 py-4">
-          <button type="button" onClick={() => go('/prices')} className="block w-full text-start" aria-label={t.nav.prices}>
+          {/* A link named by the prices it shows (a list can't go inside a button, and a different label confuses screen readers). */}
+          <a href="#/prices" className="-mx-1 block rounded-lg px-1 py-0.5 hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50">
             <MiniTicker />
-          </button>
+          </a>
           <PriceStatus />
           {!isTauri && <p className="rounded-md bg-warn/10 px-2 py-1.5 text-[11px] leading-snug text-warn">{t.common.browserDemo}</p>}
         </div>
@@ -133,7 +135,8 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
       <main id="main-scroll" className="min-w-0 flex-1 overflow-y-auto">
         {/* Keyed by page, so each page change plays a short fade-up. */}
         <div key={route.name === 'asset' ? `asset-${route.id}` : route.name} className="animate-page-in mx-auto max-w-6xl px-8 py-7">
-          {children}
+          {/* A page that fails to draw shows a crash screen; the sidebar keeps working and another page starts fresh. */}
+          <ErrorBoundary>{children}</ErrorBoundary>
         </div>
       </main>
       <Toaster />

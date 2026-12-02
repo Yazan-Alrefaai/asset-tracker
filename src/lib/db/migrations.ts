@@ -148,9 +148,23 @@ export const MIGRATIONS: string[][] = [
   ],
 ];
 
-export async function migrate(db: Db): Promise<number> {
+/** Current schema version of a database (0 for a new, empty one). */
+export async function schemaVersion(db: Db): Promise<number> {
   const rows = await db.select<{ user_version: number }>('PRAGMA user_version');
-  const current = Number(rows[0]?.user_version ?? 0);
+  return Number(rows[0]?.user_version ?? 0);
+}
+
+/**
+ * Name for the safety copy made before upgrading a database, or null when no copy is needed:
+ * a new database (version 0) has nothing to save, and an up-to-date one is not upgraded.
+ * The name starts with the date so the "keep the newest 14" clean-up treats it like the daily copies.
+ */
+export function upgradeBackupStamp(current: number, latest: number, today: string): string | null {
+  return current > 0 && current < latest ? `${today}-before-v${latest}` : null;
+}
+
+export async function migrate(db: Db): Promise<number> {
+  const current = await schemaVersion(db);
   for (let v = current; v < MIGRATIONS.length; v++) {
     await db.batch([
       ...MIGRATIONS[v].map((sql) => ({ sql })),

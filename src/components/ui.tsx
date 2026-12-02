@@ -231,11 +231,13 @@ export function TextArea({ className, ...rest }: TextareaHTMLAttributes<HTMLText
   return <textarea rows={2} {...rest} className={cx(CONTROL, 'py-2', width(className), className)} />;
 }
 
-export function Checkbox({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode }) {
+/** `name` labels the box for screen readers when its visible text sits elsewhere (e.g. a settings row). */
+export function Checkbox({ checked, onChange, label, name }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; name?: string }) {
   return (
     <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-ink">
       <input
         type="checkbox"
+        aria-label={name}
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
         className="h-4 w-4 cursor-pointer rounded border-line accent-[rgb(var(--accent))]"

@@ -486,3 +486,23 @@ describe('database', () => {
     expect((await repo.loadAll(db)).cashflows).toEqual([{ ...good, recurringId: null }]);
   });
 });
+
+describe('safety copy before an upgrade', () => {
+  it('is made only when an existing database is behind', async () => {
+    const { upgradeBackupStamp } = await import('./migrations');
+    expect(upgradeBackupStamp(4, 6, '2026-12-02')).toBe('2026-12-02-before-v6');
+    expect(upgradeBackupStamp(0, 6, '2026-12-02')).toBeNull(); // new install: nothing to save
+    expect(upgradeBackupStamp(6, 6, '2026-12-02')).toBeNull(); // already up to date
+    // The name passes the desktop app's backup-name check: letters, digits, "-" and "_" only.
+    expect(upgradeBackupStamp(1, 6, '2026-12-02')).toMatch(/^[A-Za-z0-9_-]+$/);
+  });
+
+  it('reads the version of new, old and current databases', async () => {
+    const { schemaVersion } = await import('./migrations');
+    const SQL = await initSqlJs();
+    const fresh = createSqlJsDb(new SQL.Database());
+    expect(await schemaVersion(fresh)).toBe(0);
+    await migrate(fresh);
+    expect(await schemaVersion(fresh)).toBe(MIGRATIONS.length);
+  });
+});

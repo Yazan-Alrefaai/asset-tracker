@@ -63,7 +63,8 @@ export { expect };
 /** Opens the app and waits until it has loaded and the first prices are in. */
 export async function openApp(page: Page, hash = ''): Promise<void> {
   await page.goto(`/${hash}`);
-  await expect(page.getByText('USD → SYP')).toBeVisible();
+  // The sidebar ticker (the Settings page has a "USD → SYP" checkbox too).
+  await expect(page.locator('aside').getByText('USD → SYP')).toBeVisible();
 }
 
 /** YYYY-MM-DD for today in the test time zone, moved by whole months (day clamped to the month). */
