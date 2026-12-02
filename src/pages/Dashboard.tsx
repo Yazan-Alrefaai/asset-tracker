@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowUpRight, ChevronRight, PictureInPicture2, Plus, TriangleAlert, Wallet } from 'lucide-react';
+import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, ChevronRight, PictureInPicture2, Plus, TriangleAlert, Wallet } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { AllocationBar } from '../components/AllocationBar';
 import { AssetForm } from '../components/AssetForm';
@@ -11,7 +11,7 @@ import { Badge, Button, Card, EmptyState, IconButton, Segmented, Select, cx } fr
 import { openWidget } from '../state/widgets';
 import { useT } from '../i18n';
 import { type Change, dayBefore, perfSeries, RANGES, type Range, rangeView, todayChange } from '../lib/calc/performance';
-import { summarize, type Holding } from '../lib/calc/portfolio';
+import { type HoldingSort, sortHoldings, summarize, type Holding } from '../lib/calc/portfolio';
 import { filterFlows, monthOf, summarizeFlows } from '../lib/cashflow';
 import { todayLocal } from '../lib/dates';
 import { portfolioName, useHoldings, useMarket } from '../state/derived';
@@ -93,6 +93,38 @@ function GainLine({ main, mainCur, other, otherCur }: { main: Change; mainCur: s
   );
 }
 
+/** Column header that sorts the holdings table; announces its order to screen readers. */
+function SortHeader({
+  label,
+  k,
+  sort,
+  onSort,
+  className,
+}: {
+  label: string;
+  k: HoldingSort;
+  sort: { key: HoldingSort; dir: 'asc' | 'desc' };
+  onSort: (k: HoldingSort) => void;
+  className?: string;
+}) {
+  const t = useT();
+  const active = sort.key === k;
+  const Icon = sort.dir === 'asc' ? ArrowUp : ArrowDown;
+  return (
+    <th className={cx('pb-2 font-medium', className)} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+      <button
+        type="button"
+        onClick={() => onSort(k)}
+        title={t.dashboard.sortBy(label)}
+        className={cx('inline-flex items-center gap-1 rounded hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50', active && 'text-ink-2')}
+      >
+        {label}
+        {active && <Icon className="h-3 w-3" aria-hidden />}
+      </button>
+    </th>
+  );
+}
+
 function StatTile({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="rounded-xl border border-line bg-surface p-5 shadow-card">
@@ -160,14 +192,10 @@ export function Dashboard() {
   const summary = useMemo(() => summarize(holdings), [holdings]);
   const [adding, setAdding] = useState(false);
 
-  const sorted = useMemo(
-    () =>
-      [...holdings].sort((a, b) => {
-        if ((a.quantity === 0) !== (b.quantity === 0)) return a.quantity === 0 ? 1 : -1;
-        return (b.valueUsd ?? -1) - (a.valueUsd ?? -1);
-      }),
-    [holdings],
-  );
+  const [sort, setSort] = useState<{ key: HoldingSort; dir: 'asc' | 'desc' }>({ key: 'value', dir: 'desc' });
+  const onSort = (key: HoldingSort) =>
+    setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'name' ? 'asc' : 'desc' }));
+  const sorted = useMemo(() => sortHoldings(holdings, sort.key, sort.dir, f.lang), [holdings, sort, f.lang]);
 
   // Daily history (the app saves one point per day) and gains that leave out money added or taken out.
   const today = todayLocal();
@@ -322,12 +350,12 @@ export function Dashboard() {
           <table className="w-full min-w-[760px]">
             <thead>
               <tr className="text-xs text-muted">
-                <th className="pb-2 pe-3 ps-5 text-start font-medium">{t.dashboard.colAsset}</th>
+                <SortHeader label={t.dashboard.colAsset} k="name" sort={sort} onSort={onSort} className="pe-3 ps-5 text-start" />
                 <th className="px-3 pb-2 text-end font-medium">{t.dashboard.colAmount}</th>
                 <th className="px-3 pb-2 text-end font-medium">{t.dashboard.colAvgCost}</th>
                 <th className="px-3 pb-2 text-end font-medium">{t.dashboard.colPrice}</th>
-                <th className="px-3 pb-2 text-end font-medium">{t.dashboard.colValue}</th>
-                <th className="pb-2 pe-5 ps-3 text-end font-medium">{t.dashboard.colPnl}</th>
+                <SortHeader label={t.dashboard.colValue} k="value" sort={sort} onSort={onSort} className="px-3 text-end" />
+                <SortHeader label={t.dashboard.colPnl} k="pnl" sort={sort} onSort={onSort} className="pe-5 ps-3 text-end" />
               </tr>
             </thead>
             <tbody>

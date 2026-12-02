@@ -110,6 +110,7 @@ export const en = {
     colPrice: 'Price now',
     colValue: 'Value',
     colPnl: 'Profit / loss',
+    sortBy: (col: string) => `Sort by ${col}`,
     missing: (n: number) => (n === 1 ? '1 asset has no price yet' : `${n} assets have no price yet`),
     soldOut: 'Sold',
     share: 'Share',
@@ -453,6 +454,8 @@ export const en = {
     emptyBody:
       'Record your salary, rent, groceries and bills to see what comes in, what goes out and how much you keep every month.',
     emptyPeriod: 'Nothing recorded for this period.',
+    search: 'Search entries',
+    noMatch: 'No entries match your search.',
     duplicate: 'Add again with today’s date',
     confirmDelete: 'Delete this entry? This cannot be undone.',
     exportCsv: 'Export (.csv)',

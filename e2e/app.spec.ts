@@ -114,3 +114,54 @@ test('Arabic: the whole app turns right-to-left, and stays after a reload', asyn
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
   await expect(page.getByRole('heading', { name: 'الإعدادات' })).toBeVisible();
 });
+
+test('search finds an entry however the Arabic is typed', async ({ page }) => {
+  await openApp(page, '#/cashflow');
+  for (const [amount, note] of [
+    ['25000', 'مُولِّدة الحارة'],
+    ['3', 'Bread'],
+  ]) {
+    await page.getByRole('button', { name: 'Add expense' }).first().click();
+    const form = page.getByRole('dialog', { name: 'Add expense' });
+    await form.getByLabel('Amount').fill(amount);
+    await form.getByLabel('Note').fill(note);
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toBeHidden();
+  }
+  const search = page.getByRole('searchbox', { name: 'Search entries' });
+  await search.fill('مولده'); // ة typed as ه, no diacritics
+  await expect(page.getByRole('cell', { name: 'مُولِّدة الحارة' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Bread' })).toBeHidden();
+  await search.fill('nothing like this');
+  await expect(page.getByText('No entries match your search.')).toBeVisible();
+  await search.fill('');
+  await expect(page.getByRole('cell', { name: 'Bread' })).toBeVisible();
+});
+
+test('holdings can be sorted by clicking the column headers', async ({ page }) => {
+  await openApp(page);
+  for (const [name, grams] of [
+    ['Small ring', '1'],
+    ['Big bar', '10'],
+  ]) {
+    await page.goto('/#/');
+    await page.getByRole('button', { name: 'Add asset' }).first().click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: /^Gold/ }).click();
+    await dialog.getByLabel('Name').fill(name);
+    await dialog.getByRole('button', { name: 'Add asset' }).click();
+    const buy = page.getByRole('dialog', { name: /Add buy/ });
+    await buy.getByLabel('Amount (g)').fill(grams);
+    await buy.getByLabel('Price per g').fill('100');
+    await buy.getByRole('button', { name: 'Save' }).click();
+    await expect(buy).toBeHidden();
+  }
+  await page.goto('/#/');
+  const names = () => page.locator('tbody tr td:first-child .font-medium').allInnerTexts();
+  await expect.poll(names).toEqual(['Big bar', 'Small ring']); // biggest value first
+  await page.getByRole('button', { name: 'Value', exact: true }).click();
+  await expect.poll(names).toEqual(['Small ring', 'Big bar']);
+  await expect(page.getByRole('columnheader', { name: 'Value' })).toHaveAttribute('aria-sort', 'ascending');
+  await page.getByRole('button', { name: 'Asset', exact: true }).click();
+  await expect.poll(names).toEqual(['Big bar', 'Small ring']); // A → Z
+});

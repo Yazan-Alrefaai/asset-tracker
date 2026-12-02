@@ -8,10 +8,12 @@ import {
   flowUsd,
   inPeriod,
   isBuiltInCategory,
+  matchesSearch,
   monthlySeries,
   monthsInPeriod,
   monthsWithData,
   normalizeFlowMoney,
+  normalizeSearch,
   parsePeriod,
   periodToString,
   shiftMonth,
@@ -213,5 +215,31 @@ describe('totals', () => {
     ]);
     expect(pts[0].expenseSyp).toBeNull();
     expect(pts[1].incomeSyp).toBe(0);
+  });
+});
+
+describe('search', () => {
+  const gen = flow({ note: 'مُولِّدة الحارة – أمبيرات', category: 'bills', amount: 25_000 });
+  const salary = flow({ note: 'November salary', category: 'salary', kind: 'income', amount: 900 });
+
+  it('finds Arabic however it is typed', () => {
+    expect(matchesSearch(gen, 'مولده', 'Bills & utilities')).toBe(true); // ة typed as ه, no diacritics
+    expect(matchesSearch(gen, 'امبيرات', 'Bills & utilities')).toBe(true); // أ typed as ا
+    expect(matchesSearch(gen, 'الحارة امبيرات', 'Bills & utilities')).toBe(true); // every word, any order
+    expect(matchesSearch(gen, 'بنزين', 'Bills & utilities')).toBe(false);
+  });
+
+  it('finds by category as shown, by note, and by amount (Arabic digits too)', () => {
+    expect(matchesSearch(salary, 'SALARY', 'Salary')).toBe(true);
+    expect(matchesSearch(gen, 'utilities', 'Bills & utilities')).toBe(true);
+    expect(matchesSearch(gen, 'فواتير', 'فواتير وخدمات')).toBe(true);
+    expect(matchesSearch(gen, '25,000', 'x')).toBe(true);
+    expect(matchesSearch(gen, '٢٥٠٠٠', 'x')).toBe(true);
+    expect(matchesSearch(salary, '901', 'Salary')).toBe(false);
+  });
+
+  it('matches everything for an empty search', () => {
+    expect(matchesSearch(gen, '   ', 'x')).toBe(true);
+    expect(normalizeSearch('  آإأٱ  ى ة ـ ')).toBe('اااا ي ه');
   });
 });

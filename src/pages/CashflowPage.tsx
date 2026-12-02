@@ -1,4 +1,4 @@
-import { Copy, Download, Minus, Pencil, PiggyBank, Plus, Receipt, Repeat, Trash2, X } from 'lucide-react';
+import { Copy, Download, Minus, Pencil, PiggyBank, Plus, Receipt, Repeat, Search, Trash2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { BudgetForm } from '../components/BudgetForm';
 import { CashflowChart, EXPENSE_COLOR, INCOME_COLOR } from '../components/CashflowChart';
@@ -6,13 +6,14 @@ import { FlowForm, type FlowFormProps } from '../components/FlowForm';
 import { categoryLabel } from '../components/flowText';
 import { PageHeader, PrivacyToggle } from '../components/Layout';
 import { Dual, Pnl, useFmt } from '../components/Money';
-import { Badge, Button, Card, ConfirmModal, EmptyState, IconButton, Segmented, Select, Switch, cx } from '../components/ui';
+import { Badge, Button, Card, ConfirmModal, EmptyState, IconButton, Segmented, Select, Switch, TextInput, cx } from '../components/ui';
 import { useT } from '../i18n';
 import { cashflowsCsv } from '../lib/backup';
 import { budgetStatus, daysLeftInMonth } from '../lib/budget';
 import {
   byCategory,
   filterFlows,
+  matchesSearch,
   flowSyp,
   flowUsd,
   monthOf,
@@ -349,6 +350,7 @@ export function CashflowPage() {
   const [form, setForm] = useState<Omit<FlowFormProps, 'onClose'> | null>(null);
   const [limit, setLimit] = useState(PAGE);
   const [editingBudget, setEditingBudget] = useState(false);
+  const [query, setQuery] = useState('');
   const hasBudget = useStore((s) => s.settings.budgetMonthly != null);
 
   const inPortfolio = useMemo(() => filterFlows(flows, { portfolioId: portfolioFilter, period: { kind: 'all' } }), [flows, portfolioFilter]);
@@ -362,10 +364,11 @@ export function CashflowPage() {
         inPeriod.filter(
           (x) =>
             (kindFilter === 'all' || x.kind === kindFilter) &&
-            (!category || (x.kind === category.kind && x.category === category.name)),
+            (!category || (x.kind === category.kind && x.category === category.name)) &&
+            matchesSearch(x, query, categoryLabel(x.kind, x.category, t)),
         ),
       ),
-    [inPeriod, kindFilter, category],
+    [inPeriod, kindFilter, category, query, t],
   );
 
   const thisMonth = monthOf(today);
@@ -504,6 +507,20 @@ export function CashflowPage() {
         bodyClassName="p-0 pt-3"
         actions={
           <>
+            <div className="relative">
+              <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" aria-hidden />
+              <TextInput
+                type="search"
+                value={query}
+                aria-label={t.cashflow.search}
+                placeholder={t.cashflow.search}
+                className="h-8 w-48 ps-8 text-[13px]"
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setLimit(PAGE);
+                }}
+              />
+            </div>
             <Segmented
               size="sm"
               value={kindFilter}
@@ -537,7 +554,7 @@ export function CashflowPage() {
           </div>
         )}
         {listed.length === 0 ? (
-          <p className="px-5 pb-8 pt-4 text-center text-sm text-muted">{t.cashflow.emptyPeriod}</p>
+          <p className="px-5 pb-8 pt-4 text-center text-sm text-muted">{query.trim() ? t.cashflow.noMatch : t.cashflow.emptyPeriod}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px]">
