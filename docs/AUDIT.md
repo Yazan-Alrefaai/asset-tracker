@@ -2,15 +2,18 @@
 
 ## Update — 2 December 2026 (after v0.4.0)
 
+New since then: **CSV import** of income & expenses (the app's own export, edited or not): preview first, entries already in the app are skipped, broken rows are listed by row number, files not saved as UTF-8 are refused (Arabic would be garbled), one transaction with Undo.
+
 ### Where things stand
 
 | Check | Now |
 |---|---|
-| Unit and screen tests | **201** (`npm test`), including forms, dialogs, the crash screen and Undo |
+| Unit and screen tests | **218** (`npm test`), including forms, dialogs, the crash screen, Undo, the daily-copy timer and CSV import |
 | Rust tests | **8** (`cargo test`): SQL values, all-or-nothing batches, backup names and clean-up |
-| End-to-end tests | **15** (`npm run test:e2e`): 9 user flows with fixed prices, and 6 accessibility sweeps |
+| End-to-end tests | **17** (`npm run test:e2e`): 11 user flows with fixed prices (incl. CSV export → import), and 6 accessibility sweeps (incl. the import preview) |
 | Accessibility | axe (WCAG 2.1 AA): every page in English and Arabic, light and dark, plus the buy/sell, income, alert, asset and budget forms open, in both languages. **0 problems.** |
-| CI | Windows, macOS and Linux (typecheck + tests), Rust tests and lints with warnings as errors, end-to-end and accessibility in a real browser |
+| CI | Windows, macOS and Linux (typecheck + tests), Rust tests and lints with warnings as errors, `cargo audit`, end-to-end and accessibility in a real browser |
+| Rust dependencies | `cargo audit`: **0 vulnerabilities**. A yanked `sha2` (build-time only) was updated. The remaining warnings (unmaintained `chrono`, `proc-macro-error`, `zbus_names`, `zvariant`, `zvariant_derive`; unsound `glib`) are not in the Mac or Windows apps: Linux-only (GTK/DBus) or unused, checked with `cargo tree` for both targets. |
 | Releases | Tested on Windows and macOS before tagging (the release workflow is run on the version branch first) |
 
 ### Fixed since 27 November
@@ -24,6 +27,7 @@
 | Accessibility | The Per g / Total switch sat inside the price field's label. | Moved beside the label. |
 | Release | 0.3.0 failed to build on Windows only (a test read files with Unix line endings). | Fixed, and CI now runs on Windows too. |
 | Robustness | A page that failed to draw left a blank window. | A crash screen with Reload and Copy details; the sidebar keeps working. |
+| Data safety | **The daily copy stopped while the app stayed open.** It only ran when the app started, and the app is meant to stay open in the menu bar for days. Found on a real install: one copy from 27 Nov, none since. | Checked every 10 minutes, independent of prices (works offline); at most one copy a day; a failed copy is retried. Repeating entries use the same timer. |
 | Data safety | Database upgrades ran without a copy taken just before. | The desktop app saves a dated copy (e.g. `2026-12-02-before-v6`) before upgrading an existing database. Not yet run on a real desktop: the first run will be the owner's next restart. |
 
 ### Still open
@@ -32,7 +36,6 @@
 - **#11 Browser demo with two tabs**: last tab to save wins (demo only).
 - **#12 Code signing**: Apple Developer ID + notarization, and a Windows code-signing certificate.
 - **#13 Free price sources** can change without notice.
-- `cargo audit` has not been run.
 
 ---
 

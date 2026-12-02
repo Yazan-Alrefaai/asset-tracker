@@ -91,5 +91,17 @@ for (const lang of ['en', 'ar'] as const) {
     await page.getByRole('button', { name: T.budget }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await expectNoViolations(page, `budget form (${lang})`);
+    await page.keyboard.press('Escape');
+
+    // Import preview, with a broken row so every part of it shows.
+    const choosing = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: lang === 'en' ? 'Import (.csv)' : 'استيراد (.csv)' }).first().click();
+    await (await choosing).setFiles({
+      name: 'flows.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('date,portfolio,kind,category,amount,currency\n2026-11-01,Old,expense,food,5,USD\n03/04/2026,,expense,food,5,USD\n'),
+    });
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expectNoViolations(page, `import preview (${lang})`);
   });
 }

@@ -242,6 +242,23 @@ export async function addCashFlow(f: NewCashFlow): Promise<number> {
   return id;
 }
 
+/** Adds imported entries in one transaction, with Undo that removes exactly those entries. */
+export async function importCashFlows(add: NewCashFlow[]): Promise<number> {
+  if (!add.length) return 0;
+  const db = await getDb();
+  const [{ maxId }] = await db.select<{ maxId: number }>('SELECT COALESCE(MAX(id), 0) AS maxId FROM cashflows');
+  await db.batch(add.map(repo.cashFlowInsert));
+  const ids = (await db.select<{ id: number }>('SELECT id FROM cashflows WHERE id > ? ORDER BY id LIMIT ?', [maxId, add.length])).map((r) => r.id);
+  await reloadData();
+  if (add.some((f) => f.kind === 'expense')) void checkBudget();
+  const t = MESSAGES[useStore.getState().settings.language];
+  toastUndo(t.importFlows.added(ids.length), t.common.undo, async () => {
+    await db.batch(ids.map((id) => ({ sql: 'DELETE FROM cashflows WHERE id = ?', params: [id] })));
+    await reloadData();
+  });
+  return ids.length;
+}
+
 export async function editCashFlow(id: number, f: NewCashFlow): Promise<void> {
   await repo.updateCashFlow(await getDb(), id, f);
   await reloadData();
