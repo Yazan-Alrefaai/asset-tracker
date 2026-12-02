@@ -2,7 +2,7 @@ import { buildMarket } from '../lib/calc/market';
 import { computeHolding, summarize, type Holding } from '../lib/calc/portfolio';
 import { todayLocal } from '../lib/dates';
 import { getDb } from '../lib/db';
-import { migrate } from '../lib/db/migrations';
+import { MIGRATIONS, migrate, schemaVersion, upgradeBackupStamp } from '../lib/db/migrations';
 import * as repo from '../lib/db/repo';
 import type { NewAsset, NewCashFlow, NewTx, Portfolio, Snapshot } from '../lib/model';
 import { isTauri } from '../lib/platform';
@@ -56,8 +56,22 @@ function afterPrices(): void {
   announceChange();
 }
 
+/** Desktop app: copy the database before upgrading it to a newer version (best effort). */
+async function backupBeforeUpgrade(): Promise<void> {
+  if (!isTauri) return;
+  const stamp = upgradeBackupStamp(await schemaVersion(await getDb()), MIGRATIONS.length, todayLocal());
+  if (!stamp) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('db_backup', { stamp, keep: 14 });
+  } catch {
+    /* The upgrade is one all-or-nothing transaction, so it is still safe to run without the copy. */
+  }
+}
+
 async function doBoot(): Promise<void> {
   try {
+    await backupBeforeUpgrade();
     await migrate(await getDb());
     const all = await loadEverything();
     const settings = parseSettings(all.settingsRows);

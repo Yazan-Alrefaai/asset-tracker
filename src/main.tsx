@@ -10,6 +10,7 @@ import '@fontsource/ibm-plex-sans-arabic/latin-600.css';
 import '@fontsource/ibm-plex-sans-arabic/latin-700.css';
 import './index.css';
 import App from './App';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { readUiCache } from './lib/settings';
 
 // Apply the saved language and theme before the first paint (the database loads a moment later).
@@ -25,6 +26,8 @@ if (ui.theme === 'dark' || (ui.theme !== 'light' && window.matchMedia('(prefers-
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );

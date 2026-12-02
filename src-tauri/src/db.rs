@@ -337,6 +337,7 @@ mod tests {
     fn backup_names_cannot_escape_the_folder() {
         assert!(valid_backup_stamp("2026-12-02"));
         assert!(valid_backup_stamp("manual_1"));
+        assert!(valid_backup_stamp("2026-12-02-before-v6")); // safety copy before an upgrade
         assert!(!valid_backup_stamp(""));
         assert!(!valid_backup_stamp("../../etc/passwd"));
         assert!(!valid_backup_stamp("a/b"));
@@ -352,6 +353,15 @@ mod tests {
         assert!(backups_to_remove(&names[..3], 14).is_empty());
         // "keep 0" still keeps one
         assert_eq!(backups_to_remove(&names[..3], 0).len(), 2);
+        // A safety copy made before an upgrade sorts with that day's copies, so it is cleaned up in turn.
+        let mut mixed = vec![
+            "asset-tracker-2026-12-01.db".to_string(),
+            "asset-tracker-2026-12-02-before-v6.db".to_string(),
+            "asset-tracker-2026-12-02.db".to_string(),
+            "asset-tracker-2026-12-03.db".to_string(),
+        ];
+        mixed.sort();
+        assert_eq!(backups_to_remove(&mixed, 2), &["asset-tracker-2026-12-01.db".to_string(), "asset-tracker-2026-12-02-before-v6.db".to_string()]);
     }
 
     #[test]

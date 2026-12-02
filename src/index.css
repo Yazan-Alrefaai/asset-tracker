@@ -11,13 +11,15 @@
   --line: 228 225 216;
   --ink: 20 19 15;
   --ink-2: 82 81 78;
-  --muted: 120 118 111;
+  /* Secondary text: ≥ 4.5:1 on white, the page and surface-2 (the old #78766f was 4.2:1 on the page). */
+  --muted: 107 105 98;
   --accent: 214 164 43;
   --accent-ink: 138 98 8;
   --on-accent: 27 21 5;
   --pos: 0 99 0;
   --neg: 208 59 59;
-  --warn: 180 120 0;
+  /* Darker than the old #b47800 so warning text passes WCAG AA (≥ 4.5:1) on every light background. */
+  --warn: 138 90 0;
 
   /* Chart tokens (validated categorical palette, fixed slot order) */
   --chart-grid: #e8e6df;
