@@ -8,7 +8,7 @@
 |---|---|
 | Unit and screen tests | **201** (`npm test`), including forms, dialogs, the crash screen and Undo |
 | Rust tests | **8** (`cargo test`): SQL values, all-or-nothing batches, backup names and clean-up |
-| End-to-end tests | **14** (`npm run test:e2e`): 9 user flows with fixed prices, and 5 accessibility sweeps |
+| End-to-end tests | **15** (`npm run test:e2e`): 9 user flows with fixed prices, and 6 accessibility sweeps |
 | Accessibility | axe (WCAG 2.1 AA): every page in English and Arabic, light and dark, plus the buy/sell, income, alert, asset and budget forms open, in both languages. **0 problems.** |
 | CI | Windows, macOS and Linux (typecheck + tests), Rust tests and lints with warnings as errors, end-to-end and accessibility in a real browser |
 | Releases | Tested on Windows and macOS before tagging (the release workflow is run on the version branch first) |
