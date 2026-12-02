@@ -183,6 +183,32 @@ export function vsAverageCost(h: Holding): TxOutcome {
   return { pnlUsd, pnlSyp, pctUsd: pct(pnlUsd, h.avgCostUsd), pctSyp: pct(pnlSyp, h.avgCostSyp) };
 }
 
+export type HoldingSort = 'name' | 'value' | 'pnl' | 'pnlPct';
+
+/**
+ * Holdings in table order. Sold-out assets always go last; missing numbers sort after real ones
+ * in either direction, and ties keep a stable order by name.
+ */
+export function sortHoldings(hs: Holding[], key: HoldingSort, dir: 'asc' | 'desc', locale = 'en'): Holding[] {
+  const val = (h: Holding): number | string | null =>
+    key === 'name' ? h.asset.name : key === 'value' ? h.valueUsd : key === 'pnl' ? h.pnlUsd : h.pnlPct;
+  const sign = dir === 'asc' ? 1 : -1;
+  return [...hs].sort((a, b) => {
+    const soldA = a.quantity === 0;
+    const soldB = b.quantity === 0;
+    if (soldA !== soldB) return soldA ? 1 : -1;
+    const va = val(a);
+    const vb = val(b);
+    if (va == null || vb == null) {
+      if (va != null) return -1;
+      if (vb != null) return 1;
+    } else if (va !== vb) {
+      return sign * (typeof va === 'string' ? va.localeCompare(vb as string, locale) : (va as number) - (vb as number));
+    }
+    return a.asset.name.localeCompare(b.asset.name, locale);
+  });
+}
+
 export interface TypeSlice {
   type: AssetType;
   valueUsd: number;

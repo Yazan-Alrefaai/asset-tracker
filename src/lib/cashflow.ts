@@ -293,3 +293,30 @@ export function monthlySeries(flows: CashFlow[], endMonth: string, count = 12): 
   for (const p of points) p.netUsd = p.incomeUsd - p.expenseUsd;
   return points;
 }
+
+// ---------- search ----------
+
+/**
+ * Lowercases and folds the letters people type differently in Arabic (أ إ آ → ا, ة → ه, ى → ي),
+ * drops diacritics and tatweel, and turns Arabic digits into Western ones.
+ */
+export function normalizeSearch(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[ً-ٰٟـ]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** True when every word of the query is found in the note, the category (as shown) or the amount. */
+export function matchesSearch(f: Pick<CashFlow, 'note' | 'category' | 'amount'>, query: string, categoryLabel: string): boolean {
+  const words = normalizeSearch(query).split(' ').filter(Boolean);
+  if (!words.length) return true;
+  const haystack = normalizeSearch(`${f.note} ${f.category} ${categoryLabel} ${f.amount}`);
+  return words.every((w) => haystack.includes(w.replace(/,/g, '')));
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Asset, Tx } from '../model';
 import type { Market } from './market';
-import { computeHolding, summarize, txOutcomes, vsAverageCost } from './portfolio';
+import { computeHolding, sortHoldings, summarize, txOutcomes, vsAverageCost } from './portfolio';
 import { unitValue } from './valuation';
 
 function market(over: Partial<Market> = {}): Market {
@@ -236,5 +236,36 @@ describe('profit or loss of each transaction', () => {
     const spy = asset({ type: 'stock', symbol: 'SPY', unit: 'unit' });
     const list = [tx(spy, { quantity: 1, price: 100 }), tx(spy, { kind: 'sell', quantity: 1, price: 120, date: '2026-02-01' })];
     expect(vsAverageCost(computeHolding(spy, list, market()))).toEqual({ pnlUsd: null, pnlSyp: null, pctUsd: null, pctSyp: null });
+  });
+});
+
+describe('sorting holdings', () => {
+  const m = market();
+  const mk = (name: string, qty: number, price: number, cost: number) => {
+    const a = asset({ name, type: 'stock', symbol: 'SPY', unit: 'unit' });
+    const list = [tx(a, { quantity: qty, price: cost })];
+    if (qty === 0) list.push(tx(a, { kind: 'sell', quantity: 1, price: cost, date: '2026-02-01' }));
+    return computeHolding(a, qty === 0 ? [tx(a, { quantity: 1, price: cost }), list[1]] : list, { ...m, stocks: { SPY: { price, currency: 'USD' } } });
+  };
+  const big = mk('Big', 10, 700, 600); // value 7000, P/L +1000 (16.7%)
+  const small = mk('Small', 1, 700, 800); // value 700, P/L −100
+  const sold = mk('Sold', 0, 700, 100);
+  const coin = asset({ name: 'Coin', type: 'crypto', symbol: 'nope' });
+  const noPrice = computeHolding(coin, [tx(coin, { quantity: 1, price: 5 })], m); // held, but no price today
+
+  it('sorts by value, profit, percent or name, and flips direction', () => {
+    expect(sortHoldings([small, big], 'value', 'desc').map((h) => h.asset.name)).toEqual(['Big', 'Small']);
+    expect(sortHoldings([big, small], 'value', 'asc').map((h) => h.asset.name)).toEqual(['Small', 'Big']);
+    expect(sortHoldings([big, small], 'pnl', 'asc').map((h) => h.asset.name)).toEqual(['Small', 'Big']);
+    expect(sortHoldings([small, big], 'pnlPct', 'desc').map((h) => h.asset.name)).toEqual(['Big', 'Small']);
+    expect(sortHoldings([small, big], 'name', 'asc').map((h) => h.asset.name)).toEqual(['Big', 'Small']);
+  });
+
+  it('keeps sold-out assets last and missing prices after real numbers, either way', () => {
+    for (const dir of ['asc', 'desc'] as const) {
+      const names = sortHoldings([sold, noPrice, small, big], 'value', dir).map((h) => h.asset.name);
+      expect(names.slice(-1)).toEqual(['Sold']);
+      expect(names[2]).toBe('Coin');
+    }
   });
 });

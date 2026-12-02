@@ -1,0 +1,167 @@
+import { dateMonthsAgo, expect, openApp, PRICES, test } from './fixtures';
+
+const usd = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+test('first start: empty dashboard and live prices in the sidebar', async ({ page }) => {
+  await openApp(page);
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  await expect(page.getByText('No assets yet')).toBeVisible();
+  await expect(page.getByText('153.00 / 153.50')).toBeVisible();
+  await expect(page.getByText('SYP 15,550')).toBeVisible();
+});
+
+test('gold: live price in the form, then profit at today’s price', async ({ page }) => {
+  await openApp(page);
+  await page.getByRole('button', { name: 'Add asset' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /^Gold/ }).click();
+  await dialog.getByRole('button', { name: 'Add asset' }).click();
+
+  // The buy form opens for the new asset (21K, grams, paid in USD).
+  const buy = page.getByRole('dialog', { name: /Add buy/ });
+  await buy.getByLabel('Amount (g)').fill('10');
+  await buy.getByRole('button', { name: /Use live price/ }).click();
+  // A buy uses what sellers ask: 15,850 SYP ÷ 153.5 = $103.26 per gram.
+  await expect(buy.getByLabel('Price per g')).toHaveValue(String(Number((PRICES.gold21Sell / PRICES.usdSell).toFixed(2))));
+  await buy.getByLabel('Price per g').fill('95');
+  await buy.getByRole('button', { name: 'Save' }).click();
+  await expect(buy).toBeHidden();
+
+  // Worth today: 10 g × 15,550 ÷ 153.5 = $1,013.03; paid $950 → +$63.03 (+6.63%).
+  const value = (10 * PRICES.gold21Buy) / PRICES.usdSell;
+  await expect(page.getByText(usd(value)).first()).toBeVisible();
+  await expect(page.getByText(`+${usd(value - 950)}`).first()).toBeVisible();
+  await expect(page.getByText('(+6.63%)').first()).toBeVisible();
+});
+
+test('income & expenses: a repeating salary fills in the months since it started', async ({ page }) => {
+  await openApp(page, '#/cashflow');
+  await page.getByRole('button', { name: 'Add income' }).first().click();
+  const form = page.getByRole('dialog', { name: 'Add income' });
+  await form.getByLabel('Date').fill(dateMonthsAgo(2));
+  await form.getByLabel('Amount').fill('900');
+  await form.getByLabel('Repeat every month on this day').check();
+  await form.getByRole('button', { name: 'Save' }).click();
+
+  await expect(page.getByText('2 repeating entries added')).toBeVisible();
+  const repeating = page.locator('section', { has: page.getByRole('heading', { name: 'Repeating every month' }) });
+  await expect(repeating.getByText('Salary')).toBeVisible();
+  await expect(repeating.getByText(/Next: /)).toBeVisible();
+
+  await page.getByLabel('Period').selectOption('all');
+  await expect(page.getByText('3 entries')).toBeVisible();
+  await expect(page.getByText('$2,700.00').first()).toBeVisible();
+});
+
+test('budget: going over sends a warning that stays in the notification history', async ({ page }) => {
+  await openApp(page, '#/cashflow');
+  await page.getByRole('button', { name: 'Add expense' }).first().click();
+  const form = page.getByRole('dialog', { name: 'Add expense' });
+  await form.getByLabel('Amount').fill('70');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toBeHidden();
+
+  await page.getByRole('button', { name: 'Set monthly budget' }).click();
+  const budget = page.getByRole('dialog', { name: 'Set monthly budget' });
+  await budget.getByLabel('Spending limit per month').fill('60');
+  await budget.getByRole('button', { name: 'Save' }).click();
+
+  await expect(page.getByText('You are over your monthly budget').first()).toBeVisible();
+  await expect(page.getByText('116.7% used')).toBeVisible();
+  // Unread badge on Alerts, then the history keeps it.
+  await expect(page.getByRole('link', { name: /Alerts\s*1/ })).toBeVisible();
+  await page.getByRole('link', { name: /Alerts/ }).click();
+  const history = page.locator('section', { has: page.getByRole('heading', { name: 'Recent notifications' }) });
+  await expect(history.getByText('You are over your monthly budget')).toBeVisible();
+  await expect(history.getByText('Spent $70.00 of $60.00 this month.')).toBeVisible();
+});
+
+test('price alert: fires right away when already true, and is kept', async ({ page }) => {
+  await openApp(page, '#/alerts');
+  await page.getByRole('button', { name: 'New alert' }).first().click();
+  const form = page.getByRole('dialog', { name: 'New alert' });
+  await form.getByLabel('Watch').selectOption('syp:USD');
+  await form.getByLabel(/^Price/).fill('100');
+  await expect(form.getByText('This is already true')).toBeVisible();
+  await form.getByRole('button', { name: 'Save' }).click();
+
+  const history = page.locator('section', { has: page.getByRole('heading', { name: 'Recent notifications' }) });
+  await expect(history.getByText('USD in Syrian pounds (buy) is above 100.00')).toBeVisible();
+  await expect(page.getByText('Triggered')).toBeVisible();
+});
+
+test('undo brings back a deleted entry', async ({ page }) => {
+  await openApp(page, '#/cashflow');
+  await page.getByRole('button', { name: 'Add expense' }).first().click();
+  const form = page.getByRole('dialog', { name: 'Add expense' });
+  await form.getByLabel('Amount').fill('12.5');
+  await form.getByLabel('Note').fill('Bread');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('cell', { name: 'Bread' })).toBeVisible();
+
+  await page.getByRole('row', { name: /Bread/ }).getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByRole('cell', { name: 'Bread' })).toBeHidden();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByRole('cell', { name: 'Bread' })).toBeVisible();
+});
+
+test('Arabic: the whole app turns right-to-left, and stays after a reload', async ({ page }) => {
+  await openApp(page, '#/settings');
+  await page.getByRole('radio', { name: 'العربية' }).click();
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(page.getByRole('link', { name: 'لوحة التحكم' })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(page.getByRole('heading', { name: 'الإعدادات' })).toBeVisible();
+});
+
+test('search finds an entry however the Arabic is typed', async ({ page }) => {
+  await openApp(page, '#/cashflow');
+  for (const [amount, note] of [
+    ['25000', 'مُولِّدة الحارة'],
+    ['3', 'Bread'],
+  ]) {
+    await page.getByRole('button', { name: 'Add expense' }).first().click();
+    const form = page.getByRole('dialog', { name: 'Add expense' });
+    await form.getByLabel('Amount').fill(amount);
+    await form.getByLabel('Note').fill(note);
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toBeHidden();
+  }
+  const search = page.getByRole('searchbox', { name: 'Search entries' });
+  await search.fill('مولده'); // ة typed as ه, no diacritics
+  await expect(page.getByRole('cell', { name: 'مُولِّدة الحارة' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Bread' })).toBeHidden();
+  await search.fill('nothing like this');
+  await expect(page.getByText('No entries match your search.')).toBeVisible();
+  await search.fill('');
+  await expect(page.getByRole('cell', { name: 'Bread' })).toBeVisible();
+});
+
+test('holdings can be sorted by clicking the column headers', async ({ page }) => {
+  await openApp(page);
+  for (const [name, grams] of [
+    ['Small ring', '1'],
+    ['Big bar', '10'],
+  ]) {
+    await page.goto('/#/');
+    await page.getByRole('button', { name: 'Add asset' }).first().click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: /^Gold/ }).click();
+    await dialog.getByLabel('Name').fill(name);
+    await dialog.getByRole('button', { name: 'Add asset' }).click();
+    const buy = page.getByRole('dialog', { name: /Add buy/ });
+    await buy.getByLabel('Amount (g)').fill(grams);
+    await buy.getByLabel('Price per g').fill('100');
+    await buy.getByRole('button', { name: 'Save' }).click();
+    await expect(buy).toBeHidden();
+  }
+  await page.goto('/#/');
+  const names = () => page.locator('tbody tr td:first-child .font-medium').allInnerTexts();
+  await expect.poll(names).toEqual(['Big bar', 'Small ring']); // biggest value first
+  await page.getByRole('button', { name: 'Value', exact: true }).click();
+  await expect.poll(names).toEqual(['Small ring', 'Big bar']);
+  await expect(page.getByRole('columnheader', { name: 'Value' })).toHaveAttribute('aria-sort', 'ascending');
+  await page.getByRole('button', { name: 'Asset', exact: true }).click();
+  await expect.poll(names).toEqual(['Big bar', 'Small ring']); // A → Z
+});
