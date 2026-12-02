@@ -57,30 +57,39 @@ for (const lang of ['en', 'ar'] as const) {
   }
 }
 
-test('the main forms pass accessibility checks when open', async ({ page }) => {
-  await openApp(page);
-  await addGold(page, 'en');
-  const forms: [string, string, string][] = [
-    ['#/asset/1', 'Add buy', 'buy / sell form'],
-    ['#/cashflow', 'Add income', 'income form'],
-    ['#/alerts', 'New alert', 'alert form'],
-    ['#/', 'Add asset', 'asset form'],
-  ];
-  for (const [hash, button, name] of forms) {
-    await page.goto(`/${hash}`);
-    await page.getByRole('button', { name: button }).first().click();
-    await expect(page.getByRole('dialog')).toBeVisible();
-    await expectNoViolations(page, name);
-    await page.keyboard.press('Escape');
+const FORM_TEXT = {
+  en: { buy: 'Add buy', income: 'Add income', expense: 'Add expense', alert: 'New alert', asset: 'Add asset', budget: 'Set monthly budget', amount: 'Amount', save: 'Save' },
+  ar: { buy: 'إضافة شراء', income: 'إضافة دخل', expense: 'إضافة مصروف', alert: 'تنبيه جديد', asset: 'إضافة أصل', budget: 'تحديد ميزانية شهرية', amount: 'المبلغ', save: 'حفظ' },
+};
+
+for (const lang of ['en', 'ar'] as const) {
+  test(`the main forms pass accessibility checks when open (${lang})`, async ({ page }) => {
+    const T = FORM_TEXT[lang];
+    await openApp(page);
+    await setLanguage(page, lang);
+    await addGold(page, lang);
+    const forms: [string, string, string][] = [
+      ['#/asset/1', T.buy, 'buy / sell form'],
+      ['#/cashflow', T.income, 'income form'],
+      ['#/alerts', T.alert, 'alert form'],
+      ['#/', T.asset, 'asset form'],
+    ];
+    for (const [hash, button, name] of forms) {
+      await page.goto(`/${hash}`);
+      await page.getByRole('button', { name: button }).first().click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await expectNoViolations(page, `${name} (${lang})`);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toBeHidden();
+    }
+    // The budget button appears once there is at least one entry.
+    await page.goto('/#/cashflow');
+    await page.getByRole('button', { name: T.expense }).first().click();
+    await page.getByRole('dialog').getByLabel(T.amount, { exact: true }).fill('10');
+    await page.getByRole('dialog').getByRole('button', { name: T.save }).click();
     await expect(page.getByRole('dialog')).toBeHidden();
-  }
-  // The budget button appears once there is at least one entry.
-  await page.goto('/#/cashflow');
-  await page.getByRole('button', { name: 'Add expense' }).first().click();
-  await page.getByRole('dialog').getByLabel('Amount').fill('10');
-  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByRole('dialog')).toBeHidden();
-  await page.getByRole('button', { name: 'Set monthly budget' }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await expectNoViolations(page, 'budget form');
-});
+    await page.getByRole('button', { name: T.budget }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expectNoViolations(page, `budget form (${lang})`);
+  });
+}

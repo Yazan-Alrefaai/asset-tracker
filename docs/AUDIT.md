@@ -1,4 +1,42 @@
-# Asset Tracker audit — 27 November 2026 (v0.3.0)
+# Asset Tracker audit
+
+## Update — 2 December 2026 (after v0.4.0)
+
+### Where things stand
+
+| Check | Now |
+|---|---|
+| Unit and screen tests | **201** (`npm test`), including forms, dialogs, the crash screen and Undo |
+| Rust tests | **8** (`cargo test`): SQL values, all-or-nothing batches, backup names and clean-up |
+| End-to-end tests | **14** (`npm run test:e2e`): 9 user flows with fixed prices, and 5 accessibility sweeps |
+| Accessibility | axe (WCAG 2.1 AA): every page in English and Arabic, light and dark, plus the buy/sell, income, alert, asset and budget forms open, in both languages. **0 problems.** |
+| CI | Windows, macOS and Linux (typecheck + tests), Rust tests and lints with warnings as errors, end-to-end and accessibility in a real browser |
+| Releases | Tested on Windows and macOS before tagging (the release workflow is run on the version branch first) |
+
+### Fixed since 27 November
+
+| Area | Finding | Fix |
+|---|---|---|
+| Accessibility | Warning text (amber `#b47800`) was 3.3:1 on light backgrounds (minimum 4.5:1). | `#8a5a00`, at least 4.76:1 on every light background it is used on. |
+| Accessibility | Secondary grey text (`#78766f`) was 4.2:1 on the page background. | `#6b6962`, at least 4.82:1; still clearly lighter than body text. The dark theme already passed (5.6:1 and up). |
+| Accessibility | The sidebar price ticker was a button labelled "Live prices" that held a list: the name did not match what is shown, and a list cannot go inside a button. | A link named by the prices it shows. |
+| Accessibility | Two Settings checkboxes had no name for screen readers. | Named. |
+| Accessibility | The Per g / Total switch sat inside the price field's label. | Moved beside the label. |
+| Release | 0.3.0 failed to build on Windows only (a test read files with Unix line endings). | Fixed, and CI now runs on Windows too. |
+| Robustness | A page that failed to draw left a blank window. | A crash screen with Reload and Copy details; the sidebar keeps working. |
+| Data safety | Database upgrades ran without a copy taken just before. | The desktop app saves a dated copy (e.g. `2026-12-02-before-v6`) before upgrading an existing database. Not yet run on a real desktop: the first run will be the owner's next restart. |
+
+### Still open
+
+- **#10 Widget windows can write to the database** (hardening; needs testing every widget on the desktop).
+- **#11 Browser demo with two tabs**: last tab to save wins (demo only).
+- **#12 Code signing**: Apple Developer ID + notarization, and a Windows code-signing certificate.
+- **#13 Free price sources** can change without notice.
+- `cargo audit` has not been run.
+
+---
+
+## Audit — 27 November 2026 (v0.3.0)
 
 Full review of the app before handing it to customers: code, security, alerts and notifications,
 user interface (Arabic and English, light and dark), and the desktop build.
