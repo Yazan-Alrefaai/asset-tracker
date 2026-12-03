@@ -7,6 +7,7 @@ import { Button, Card, Checkbox, ConfirmModal, Segmented } from '../components/u
 import { useT } from '../i18n';
 import { cashflowsCsv, makeBackup, parseBackup, restoreBackup, transactionsCsv } from '../lib/backup';
 import { categoryLabel } from '../components/flowText';
+import { RestoreBackups } from '../components/RestoreBackups';
 import { todayLocal } from '../lib/dates';
 import { getDb } from '../lib/db';
 import { isTauri } from '../lib/platform';
@@ -248,6 +249,8 @@ export function SettingsPage() {
             </Button>
           </div>
         </Card>
+
+        {isTauri && <RestoreBackups />}
 
         <Card title={t.settings.about}>
           <p className="text-sm text-ink">

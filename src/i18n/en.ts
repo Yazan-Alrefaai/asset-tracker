@@ -551,6 +551,31 @@ export const en = {
     notOurs:
       'This doesn’t look like an income & expenses file from Asset Tracker. It needs date, kind, amount and currency columns, like the file from Export (.csv).',
   },
+  stale: {
+    title: 'Prices may be out of date',
+    body: (sources: string, ago: string) =>
+      `${sources}: the price sources are not answering, last update ${ago}. Values that use these prices may be out of date.`,
+    retry: 'Try again',
+  },
+  restore: {
+    title: 'Restore from a backup',
+    hint: 'Brings back your data as it was in that copy. A copy of your current data is saved first, so you can always come back to it.',
+    kinds: { daily: 'Daily copy', 'before-upgrade': 'Before an update', 'before-restore': 'Before a restore', manual: 'Saved by hand', other: 'Copy' },
+    contents: (assets: number, txs: number, entries: number) => `${assets} assets · ${txs} buys and sells · ${entries} income/expense entries`,
+    newer: 'From a newer version of the app',
+    button: 'Restore…',
+    confirmTitle: 'Restore',
+    confirm: (when: string) =>
+      `Replace all your current data with the backup from ${when}? A copy of your current data is saved first, so you can come back to it. The app will reload.`,
+    done: (when: string) => `Restored the backup from ${when}. Your previous data was saved as a copy.`,
+    none: 'No backups yet. One is made automatically every day.',
+    errors: {
+      'newer-version': 'This backup is from a newer version of the app, so it can’t be restored here.',
+      'unknown-backup': 'This backup is no longer in the backups folder.',
+      'not-a-backup': 'This file is not an Asset Tracker backup.',
+      'safety-copy-failed': 'Could not save a copy of your current data first, so nothing was restored.',
+    },
+  },
   budget: {
     title: 'Monthly budget',
     set: 'Set monthly budget',

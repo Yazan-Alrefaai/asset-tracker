@@ -4,7 +4,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { expect, openApp, test } from './fixtures';
+import { expect, openApp, openWithOldPrices, test } from './fixtures';
 
 async function expectNoViolations(page: Page, where: string): Promise<void> {
   const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
@@ -53,6 +53,19 @@ for (const lang of ['en', 'ar'] as const) {
         await expect(page.locator('main h1').first()).toBeVisible();
         await expectNoViolations(page, `${hash} (${lang}, ${scheme})`);
       }
+    });
+  }
+}
+
+for (const lang of ['en', 'ar'] as const) {
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`the out-of-date prices banner passes accessibility checks (${lang}, ${scheme})`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await openWithOldPrices(page);
+      await setLanguage(page, lang);
+      await page.goto('/#/');
+      await expect(page.getByRole('button', { name: lang === 'en' ? 'Try again' : 'إعادة المحاولة' })).toBeVisible();
+      await expectNoViolations(page, `out-of-date banner (${lang}, ${scheme})`);
     });
   }
 }

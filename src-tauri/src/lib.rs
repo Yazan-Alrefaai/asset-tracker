@@ -66,6 +66,8 @@ pub fn run() {
             db::db_select,
             db::db_batch,
             db::db_backup,
+            db::db_backups,
+            db::db_restore,
             db::db_info,
             db::open_data_folder,
             tray::tray_update,

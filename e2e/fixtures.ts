@@ -2,7 +2,7 @@
  * Every test gets a fresh browser (empty storage, so no demo data) and fixed prices: the app's
  * price requests go through the dev proxy (/__proxy?url=…), which is answered here instead of the internet.
  */
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Page, type Route } from '@playwright/test';
 
 export const PRICES = {
   usdBuy: 153, // SYP the market pays for 1 USD
@@ -59,6 +59,33 @@ export const test = base.extend<{ page: Page }>({
 });
 
 export { expect };
+
+/** Makes every price source answer HTTP 503 until the returned function is called. */
+export async function failPriceSources(page: Page): Promise<() => Promise<void>> {
+  const down = (route: Route) => route.fulfill({ status: 503, contentType: 'text/plain', body: 'down for the test' });
+  await page.route('**/__proxy?**', down); // the newest route answers first
+  return () => page.unroute('**/__proxy?**', down);
+}
+
+/**
+ * Opens the app with the browser clock under the test's control, lets the first prices load, then
+ * makes the sources fail and moves time on a day: the saved prices are now old. One failed fetch (as
+ * when the computer wakes up before Wi-Fi is back) says nothing; the retry 90 s later fails too and
+ * the banner shows.
+ */
+export async function openWithOldPrices(page: Page, hash = ''): Promise<() => Promise<void>> {
+  await page.clock.install({ time: new Date('2026-12-03T09:00:00+03:00') });
+  await openApp(page, hash);
+  const recover = await failPriceSources(page);
+  await page.clock.fastForward('25:00:00');
+  // The Syrian market has failed once (the price sources list says so), and there is no banner yet.
+  await page.getByRole('link', { name: 'Live prices', exact: true }).click();
+  await expect(page.getByRole('listitem').filter({ hasText: 'Syrian market' }).getByText(/^Not reachable/)).toBeVisible();
+  await expect(page.getByText('Prices may be out of date', { exact: true })).toBeHidden();
+  await page.clock.fastForward('00:02:00');
+  await expect(page.getByText('Prices may be out of date', { exact: true })).toBeVisible();
+  return recover;
+}
 
 /** Opens the app and waits until it has loaded and the first prices are in. */
 export async function openApp(page: Page, hash = ''): Promise<void> {

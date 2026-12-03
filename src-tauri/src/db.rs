@@ -6,10 +6,11 @@
 //! all queries run on one connection behind a mutex, and `db_batch` runs in a transaction.
 
 use rusqlite::types::{Value as SqlValue, ValueRef};
-use rusqlite::{params_from_iter, Connection};
+use rusqlite::backup::Backup;
+use rusqlite::{params_from_iter, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State};
@@ -39,14 +40,49 @@ pub fn open(app: &AppHandle) -> Result<DbState, Box<dyn std::error::Error>> {
     };
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(DB_FILE);
-    let conn = Connection::open(&path)?;
-    conn.busy_timeout(Duration::from_secs(5))?;
-    conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
-    conn.pragma_update(None, "foreign_keys", true)?;
+    let conn = open_connection(&path)?;
     Ok(DbState {
         conn: Mutex::new(conn),
         path,
     })
+}
+
+/// The app's connection settings: WAL journal (safe with several readers) and foreign keys on.
+fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open(path)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    apply_pragmas(&conn)?;
+    Ok(conn)
+}
+
+fn apply_pragmas(conn: &Connection) -> rusqlite::Result<()> {
+    conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
+    conn.pragma_update(None, "foreign_keys", true)
+}
+
+/// `file:` URI for SQLite, with every byte that is not plainly safe percent-encoded
+/// (spaces in "Application Support", Arabic folder names, Windows drive paths).
+fn file_uri(path: &Path) -> String {
+    let s = path.to_string_lossy().replace('\\', "/");
+    let mut out = String::from("file:");
+    if !s.starts_with('/') {
+        out.push('/');
+    }
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Opens a backup only for reading, as an unchanging file: SQLite creates no -shm/-wal files next to it.
+fn open_snapshot(path: &Path) -> rusqlite::Result<Connection> {
+    Connection::open_with_flags(
+        format!("{}?immutable=1", file_uri(path)),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
 }
 
 fn to_sql(v: &Value) -> Result<SqlValue, String> {
@@ -184,7 +220,7 @@ fn backups_to_remove(sorted_names: &[String], keep: usize) -> &[String] {
     }
 }
 
-fn list_backups(dir: &PathBuf) -> Vec<String> {
+fn list_backups(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .map(|entries| {
             entries
@@ -198,6 +234,40 @@ fn list_backups(dir: &PathBuf) -> Vec<String> {
     names
 }
 
+/// Writes backups/asset-tracker-<stamp>.db (replacing a file of the same name). Returns the file name.
+fn make_backup(conn: &Connection, dir: &Path, stamp: &str) -> Result<String, String> {
+    if !valid_backup_stamp(stamp) {
+        return Err("invalid backup name".into());
+    }
+    std::fs::create_dir_all(dir).map_err(err)?;
+    let name = format!("asset-tracker-{stamp}.db");
+    let target = dir.join(&name);
+    if target.exists() {
+        std::fs::remove_file(&target).map_err(err)?;
+    }
+    conn.execute("VACUUM INTO ?1", [target.to_string_lossy().into_owned()])
+        .map_err(err)?;
+    Ok(name)
+}
+
+/// A stamp whose file does not exist yet ("…-2", "…-3" if needed), so a safety copy never replaces another.
+fn unused_stamp(dir: &Path, stamp: &str) -> String {
+    let mut candidate = stamp.to_string();
+    let mut n = 2;
+    while dir.join(format!("asset-tracker-{candidate}.db")).exists() {
+        candidate = format!("{stamp}-{n}");
+        n += 1;
+    }
+    candidate
+}
+
+fn prune_backups(dir: &Path, keep: usize) {
+    let names = list_backups(dir);
+    for old in backups_to_remove(&names, keep) {
+        let _ = std::fs::remove_file(dir.join(old));
+    }
+}
+
 /// Copies the database to backups/asset-tracker-<stamp>.db and keeps only the newest `keep` files.
 #[tauri::command]
 pub fn db_backup(
@@ -205,25 +275,116 @@ pub fn db_backup(
     stamp: String,
     keep: Option<usize>,
 ) -> Result<String, String> {
-    if !valid_backup_stamp(&stamp) {
-        return Err("invalid backup name".into());
-    }
     let dir = backups_dir(&state);
-    std::fs::create_dir_all(&dir).map_err(err)?;
-    let target = dir.join(format!("asset-tracker-{stamp}.db"));
-    if target.exists() {
-        std::fs::remove_file(&target).map_err(err)?;
-    }
-    {
+    let name = {
         let conn = state.conn.lock().map_err(err)?;
-        conn.execute("VACUUM INTO ?1", [target.to_string_lossy().into_owned()])
-            .map_err(err)?;
+        make_backup(&conn, &dir, &stamp)?
+    };
+    prune_backups(&dir, keep.unwrap_or(14));
+    Ok(dir.join(name).to_string_lossy().into_owned())
+}
+
+/// Kind of backup, from its name: "daily", "before-upgrade", "before-restore", "manual" or "other".
+fn backup_kind(name: &str) -> (&'static str, String) {
+    let stamp = name.trim_start_matches("asset-tracker-").trim_end_matches(".db");
+    let date = stamp.get(..10).filter(|d| d.len() == 10 && d.as_bytes()[4] == b'-' && d.as_bytes()[7] == b'-').unwrap_or("");
+    let kind = if !date.is_empty() && stamp == date {
+        "daily"
+    } else if stamp.contains("-before-restore") {
+        "before-restore"
+    } else if stamp.contains("-before-v") {
+        "before-upgrade"
+    } else if stamp.ends_with("-manual") {
+        "manual"
+    } else {
+        "other"
+    };
+    (kind, date.to_string())
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupEntry {
+    name: String,
+    kind: &'static str,
+    date: String,
+    size_bytes: u64,
+    /// Schema version (the frontend refuses to restore one newer than the app knows).
+    version: Option<i64>,
+    assets: Option<i64>,
+    transactions: Option<i64>,
+    entries: Option<i64>,
+}
+
+fn describe_backup(dir: &Path, name: &str) -> BackupEntry {
+    let path = dir.join(name);
+    let (kind, date) = backup_kind(name);
+    let db = open_snapshot(&path).ok();
+    let count = |table: &str| -> Option<i64> {
+        db.as_ref()?.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).ok()
+    };
+    BackupEntry {
+        name: name.to_string(),
+        kind,
+        date,
+        size_bytes: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+        version: db.as_ref().and_then(|c| c.pragma_query_value(None, "user_version", |r| r.get(0)).ok()),
+        assets: count("assets"),
+        transactions: count("transactions"),
+        entries: count("cashflows"),
     }
-    let names = list_backups(&dir);
-    for old in backups_to_remove(&names, keep.unwrap_or(14)) {
-        let _ = std::fs::remove_file(dir.join(old));
+}
+
+/// Backups, newest first, each with its kind, size, version and what it holds.
+#[tauri::command]
+pub fn db_backups(state: State<'_, DbState>) -> Vec<BackupEntry> {
+    let dir = backups_dir(&state);
+    let mut list: Vec<BackupEntry> = list_backups(&dir).iter().map(|n| describe_backup(&dir, n)).collect();
+    list.reverse();
+    list
+}
+
+/// Replaces the open database with a backup: only a name the app listed, never one newer than `latest`,
+/// and only after a safety copy of the current data has been saved. Returns the safety copy's name.
+fn restore_from(conn: &mut Connection, dir: &Path, name: &str, safety_stamp: &str, latest: i64) -> Result<String, String> {
+    if !list_backups(dir).iter().any(|n| n == name) {
+        return Err("unknown-backup".into());
     }
-    Ok(target.to_string_lossy().into_owned())
+    let source = open_snapshot(&dir.join(name)).map_err(err)?;
+    let is_ours: i64 = source
+        .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'portfolios'", [], |r| r.get(0))
+        .map_err(|_| "not-a-backup".to_string())?;
+    if is_ours == 0 {
+        return Err("not-a-backup".into());
+    }
+    let version: i64 = source.pragma_query_value(None, "user_version", |r| r.get(0)).map_err(err)?;
+    if version > latest {
+        return Err("newer-version".into());
+    }
+    let safety = make_backup(conn, dir, &unused_stamp(dir, safety_stamp)).map_err(|e| format!("safety-copy-failed: {e}"))?;
+    Backup::new(&source, conn)
+        .and_then(|b| b.run_to_completion(256, Duration::ZERO, None))
+        .map_err(err)?;
+    apply_pragmas(conn).map_err(err)?;
+    Ok(safety)
+}
+
+#[tauri::command]
+pub fn db_restore(
+    state: State<'_, DbState>,
+    name: String,
+    stamp: String,
+    latest: i64,
+    keep: Option<usize>,
+) -> Result<String, String> {
+    let dir = backups_dir(&state);
+    let safety = {
+        let mut conn = state.conn.lock().map_err(err)?;
+        restore_from(&mut conn, &dir, &name, &stamp, latest)?
+    };
+    // Old copies are removed only after the restore, never the one being restored.
+    prune_backups(&dir, keep.unwrap_or(14));
+    Ok(safety)
 }
 
 #[derive(Serialize)]
@@ -362,6 +523,196 @@ mod tests {
         ];
         mixed.sort();
         assert_eq!(backups_to_remove(&mixed, 2), &["asset-tracker-2026-12-01.db".to_string(), "asset-tracker-2026-12-02-before-v6.db".to_string()]);
+    }
+
+    // ---------- restore ----------
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("asset-tracker-restore-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(BACKUP_DIR)).unwrap();
+        dir
+    }
+
+    /// A live database opened the way the app opens it (WAL), with a tiny version of the app's tables.
+    fn live(dir: &Path, version: i64) -> Connection {
+        let conn = open_connection(&dir.join(DB_FILE)).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE portfolios (id INTEGER PRIMARY KEY, name TEXT);
+             CREATE TABLE assets (id INTEGER PRIMARY KEY, name TEXT);
+             CREATE TABLE transactions (id INTEGER PRIMARY KEY);
+             CREATE TABLE cashflows (id INTEGER PRIMARY KEY, note TEXT);
+             INSERT INTO portfolios (name) VALUES ('Personal');",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", version).unwrap();
+        conn
+    }
+
+    fn asset_names(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn.prepare("SELECT name FROM assets ORDER BY id").unwrap();
+        stmt.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    fn files(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn restore_brings_the_data_back_and_keeps_a_safety_copy_of_what_was_there() {
+        let dir = temp_dir("roundtrip");
+        let backups = dir.join(BACKUP_DIR);
+        let mut conn = live(&dir, 6);
+        conn.execute("INSERT INTO assets (name) VALUES ('Gold ring')", []).unwrap();
+        make_backup(&conn, &backups, "2026-12-01").unwrap();
+        conn.execute_batch("DELETE FROM assets; INSERT INTO assets (name) VALUES ('Car');").unwrap();
+
+        let safety = restore_from(&mut conn, &backups, "asset-tracker-2026-12-01.db", "2026-12-03-141500-before-restore", 6).unwrap();
+        assert_eq!(safety, "asset-tracker-2026-12-03-141500-before-restore.db");
+        assert_eq!(asset_names(&conn), vec!["Gold ring"]);
+        assert_eq!(asset_names(&open_snapshot(&backups.join(&safety)).unwrap()), vec!["Car"]);
+        // Still the app's settings after the restore.
+        let mode: String = conn.pragma_query_value(None, "journal_mode", |r| r.get(0)).unwrap();
+        assert_eq!(mode, "wal");
+        let fk: i64 = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0)).unwrap();
+        assert_eq!(fk, 1);
+        // A fresh connection sees the restored data too (it is really in the file).
+        drop(conn);
+        assert_eq!(asset_names(&open_connection(&dir.join(DB_FILE)).unwrap()), vec!["Gold ring"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_restores_in_one_minute_keep_both_safety_copies() {
+        let dir = temp_dir("twice");
+        let backups = dir.join(BACKUP_DIR);
+        let mut conn = live(&dir, 6);
+        make_backup(&conn, &backups, "2026-12-01").unwrap();
+        let a = restore_from(&mut conn, &backups, "asset-tracker-2026-12-01.db", "2026-12-03-1415-before-restore", 6).unwrap();
+        let b = restore_from(&mut conn, &backups, "asset-tracker-2026-12-01.db", "2026-12-03-1415-before-restore", 6).unwrap();
+        assert_ne!(a, b);
+        assert!(backups.join(&a).exists() && backups.join(&b).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_backups_the_app_listed_can_be_restored() {
+        let dir = temp_dir("names");
+        let backups = dir.join(BACKUP_DIR);
+        let mut conn = live(&dir, 6);
+        conn.execute("INSERT INTO assets (name) VALUES ('Keep me')", []).unwrap();
+        make_backup(&conn, &backups, "2026-12-01").unwrap();
+        for bad in ["../asset-tracker.db", "../../etc/passwd", "asset-tracker-nope.db", "", "asset-tracker-2026-12-01.db/..", "/tmp/asset-tracker-2026-12-01.db"] {
+            assert_eq!(restore_from(&mut conn, &backups, bad, "s-before-restore", 6), Err("unknown-backup".to_string()), "{bad}");
+        }
+        assert_eq!(asset_names(&conn), vec!["Keep me"]);
+        assert_eq!(files(&backups), vec!["asset-tracker-2026-12-01.db"]); // no safety copy made for a refused restore
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_backup_from_a_newer_app_or_another_file_is_refused() {
+        let dir = temp_dir("newer");
+        let backups = dir.join(BACKUP_DIR);
+        let mut conn = live(&dir, 6);
+        {
+            let newer = Connection::open(backups.join("asset-tracker-2026-12-02.db")).unwrap();
+            newer.execute_batch("CREATE TABLE portfolios (id INTEGER PRIMARY KEY); PRAGMA user_version = 9;").unwrap();
+            let other = Connection::open(backups.join("asset-tracker-2026-12-04.db")).unwrap();
+            other.execute_batch("CREATE TABLE photos (id INTEGER PRIMARY KEY);").unwrap();
+        }
+        assert_eq!(restore_from(&mut conn, &backups, "asset-tracker-2026-12-02.db", "s-before-restore", 6), Err("newer-version".to_string()));
+        assert_eq!(restore_from(&mut conn, &backups, "asset-tracker-2026-12-04.db", "s-before-restore", 6), Err("not-a-backup".to_string()));
+        assert!(!files(&backups).iter().any(|f| f.contains("before-restore")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_older_backup_comes_back_at_its_own_version_for_the_app_to_upgrade() {
+        let dir = temp_dir("older");
+        let backups = dir.join(BACKUP_DIR);
+        let mut conn = live(&dir, 3);
+        make_backup(&conn, &backups, "2026-11-20").unwrap();
+        conn.pragma_update(None, "user_version", 6).unwrap();
+        restore_from(&mut conn, &backups, "asset-tracker-2026-11-20.db", "s-before-restore", 6).unwrap();
+        let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(v, 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plain_single_file_copy_restores_too() {
+        // Like a copy made by hand with sqlite3 .backup and switched out of WAL mode.
+        let dir = temp_dir("manual");
+        let backups = dir.join(BACKUP_DIR);
+        let mut conn = live(&dir, 6);
+        conn.execute("INSERT INTO assets (name) VALUES ('Silver bar')", []).unwrap();
+        {
+            let mut copy = Connection::open(backups.join("asset-tracker-2026-12-03-manual.db")).unwrap();
+            Backup::new(&conn, &mut copy).unwrap().run_to_completion(64, Duration::ZERO, None).unwrap();
+            copy.pragma_update_and_check(None, "journal_mode", "DELETE", |r| r.get::<_, String>(0)).unwrap();
+        }
+        conn.execute("DELETE FROM assets", []).unwrap();
+        restore_from(&mut conn, &backups, "asset-tracker-2026-12-03-manual.db", "s-before-restore", 6).unwrap();
+        assert_eq!(asset_names(&conn), vec!["Silver bar"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn listing_describes_each_backup_and_leaves_no_helper_files() {
+        let dir = temp_dir("list");
+        let backups = dir.join(BACKUP_DIR);
+        let mut conn = live(&dir, 6);
+        conn.execute_batch("INSERT INTO assets (name) VALUES ('a'), ('b'); INSERT INTO cashflows (note) VALUES ('x');").unwrap();
+        for stamp in ["2026-12-01", "2026-12-02-before-v6", "2026-12-03-manual"] {
+            make_backup(&conn, &backups, stamp).unwrap();
+        }
+        restore_from(&mut conn, &backups, "asset-tracker-2026-12-01.db", "2026-12-03-0900-before-restore", 6).unwrap();
+        let list: Vec<BackupEntry> = {
+            let mut l: Vec<BackupEntry> = list_backups(&backups).iter().map(|n| describe_backup(&backups, n)).collect();
+            l.reverse();
+            l
+        };
+        let kinds: Vec<(&str, &str)> = list.iter().map(|b| (b.name.as_str(), b.kind)).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ("asset-tracker-2026-12-03-manual.db", "manual"),
+                ("asset-tracker-2026-12-03-0900-before-restore.db", "before-restore"),
+                ("asset-tracker-2026-12-02-before-v6.db", "before-upgrade"),
+                ("asset-tracker-2026-12-01.db", "daily"),
+            ]
+        );
+        let daily = &list[3];
+        assert_eq!((daily.date.as_str(), daily.version, daily.assets, daily.transactions, daily.entries), ("2026-12-01", Some(6), Some(2), Some(0), Some(1)));
+        assert!(daily.size_bytes > 0);
+        // Reading backups never leaves -shm/-wal files behind.
+        assert!(files(&backups).iter().all(|f| f.ends_with(".db")), "{:?}", files(&backups));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backups_open_from_folders_with_spaces_and_arabic_names() {
+        let dir = std::env::temp_dir().join(format!("asset-tracker-uri-{} Application Support/نسخ احتياطية", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("asset-tracker-2026-12-01.db");
+        Connection::open(&path).unwrap().execute_batch("CREATE TABLE portfolios (id INTEGER); PRAGMA user_version = 5;").unwrap();
+        let uri = file_uri(&path);
+        assert!(uri.starts_with("file:/") && uri.contains("Application%20Support") && !uri.contains(' '), "{uri}");
+        let v: i64 = open_snapshot(&path).unwrap().pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(v, 5);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn backup_kinds_come_from_their_names() {
+        assert_eq!(backup_kind("asset-tracker-2026-12-01.db"), ("daily", "2026-12-01".to_string()));
+        assert_eq!(backup_kind("asset-tracker-2026-12-02-before-v6.db").0, "before-upgrade");
+        assert_eq!(backup_kind("asset-tracker-2026-12-03-141500-before-restore-2.db").0, "before-restore");
+        assert_eq!(backup_kind("asset-tracker-2026-12-03-manual.db").0, "manual");
+        assert_eq!(backup_kind("asset-tracker-something.db"), ("other", String::new()));
     }
 
     #[test]

@@ -12,6 +12,8 @@ export interface GroupStatus {
   lastAttempt: number;
   lastOk: string | null;
   lastError: string | null;
+  /** Failed attempts in a row (0 after a success). */
+  failures: number;
 }
 
 export interface Toast {
@@ -44,7 +46,7 @@ export interface AppState {
 }
 
 const cachedUi = readUiCache();
-const idle = (): GroupStatus => ({ running: false, lastAttempt: 0, lastOk: null, lastError: null });
+const idle = (): GroupStatus => ({ running: false, lastAttempt: 0, lastOk: null, lastError: null, failures: 0 });
 
 export const useStore = create<AppState>(() => ({
   ready: false,
