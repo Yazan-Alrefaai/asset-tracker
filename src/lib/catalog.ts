@@ -26,6 +26,8 @@ export const COINS: CoinInfo[] = [
   { id: 'avalanche-2', symbol: 'AVAX', name: 'Avalanche', binance: 'AVAXUSDT' },
   { id: 'chainlink', symbol: 'LINK', name: 'Chainlink', binance: 'LINKUSDT' },
   { id: 'polkadot', symbol: 'DOT', name: 'Polkadot', binance: 'DOTUSDT' },
+  // Polygon's token since Sept 2024 (MATIC was swapped 1:1 for POL; the old MATIC prices are frozen).
+  { id: 'polygon-ecosystem-token', symbol: 'POL', name: 'Polygon (ex-MATIC)', binance: 'POLUSDT' },
   { id: 'bitcoin-cash', symbol: 'BCH', name: 'Bitcoin Cash', binance: 'BCHUSDT' },
   { id: 'shiba-inu', symbol: 'SHIB', name: 'Shiba Inu', binance: 'SHIBUSDT' },
   { id: 'pax-gold', symbol: 'PAXG', name: 'PAX Gold', binance: 'PAXGUSDT' },

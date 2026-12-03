@@ -219,3 +219,24 @@ test('import: a file saved in another encoding is refused with a clear message',
   await expect(page.getByText('This file is not saved as UTF-8')).toBeVisible();
   await expect(page.getByRole('dialog')).toBeHidden();
 });
+
+test('crypto: Polygon (POL) from the list is valued at its live price', async ({ page }) => {
+  await openApp(page);
+  await page.getByRole('button', { name: 'Add asset' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /^Crypto/ }).click();
+  await dialog.getByLabel('Coin').selectOption({ label: 'POL · Polygon (ex-MATIC)' });
+  await dialog.getByRole('button', { name: 'Add asset' }).click();
+
+  const buy = page.getByRole('dialog', { name: /Add buy/ });
+  await buy.getByLabel(/^Amount/).fill('1000');
+  await buy.getByLabel(/^Price per/).fill('0.1');
+  await buy.getByRole('button', { name: 'Save' }).click();
+  await expect(buy).toBeHidden();
+
+  // The asset page opens. Worth 1,000 × $0.07 = $70.00 at the live price; paid $100 → -$30.00.
+  await expect(page.getByRole('heading', { name: 'Polygon (ex-MATIC)', level: 1 })).toBeVisible();
+  await expect(page.getByText('$70.00', { exact: true })).toBeVisible();
+  await expect(page.getByText('-$30.00', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Live price', { exact: true }).first()).toBeVisible();
+});
