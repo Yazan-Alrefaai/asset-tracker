@@ -9,7 +9,7 @@ Record what you paid, see **live prices**, and see your **profit/loss in US doll
 
 - **Every buy and sell**: price paid, fees, gold making charge, date, notes, and where it is kept.
 - **Average cost and profit/loss** in USD and SYP. Each purchase stores that day's dollar rate, so profit is honest even when the pound moves.
-- **Live prices** with automatic refresh and backup sources. The last prices are saved, so the app still works offline or during power cuts.
+- **Live prices** with automatic refresh and backup sources. The last prices are saved, so the app still works offline or during power cuts; if a source stays down long enough for the saved prices to get old, a banner says so, with a Try again button.
 - **Built for Syria**:
   - Market USD→SYP rate (buy/sell) and Syrian gold prices per karat from [sp-today.com](https://sp-today.com).
   - New and old Syrian pounds: old amounts are converted automatically (÷100).
@@ -24,7 +24,7 @@ Record what you paid, see **live prices**, and see your **profit/loss in US doll
 - **Dashboard**: total value, allocation, value over time, and all holdings.
 - **Your own price** for anything (property, a car, a business share, or the local price of an item).
 - **Arabic and English**, right-to-left layout, dark and light themes, and a "hide numbers" button.
-- **Backups**: an automatic daily copy (also while the app stays open for days), a copy before each database upgrade, JSON export/import, and CSV export for Excel (transactions, and income & expenses).
+- **Backups**: an automatic daily copy (also while the app stays open for days), a copy before each database upgrade, JSON export/import, and CSV export for Excel (transactions, and income & expenses). **Restore** any copy from Settings (desktop): your current data is saved first, so a restore can itself be undone.
 - **Import income & expenses** from the app's own CSV export, even after editing it in Excel: a preview first, entries already in the app are skipped, and Undo.
 
 New in 0.2:
@@ -64,7 +64,7 @@ All data is in one SQLite file in your user folder, never in this repository:
 - macOS: `~/Library/Application Support/com.assettracker.desktop/asset-tracker.db`
 - Windows: `%APPDATA%\com.assettracker.desktop\asset-tracker.db`
 
-A copy is made every day in the `backups` folder next to it, and the last 14 are kept.
+A copy is made every day in the `backups` folder next to it, and the last 14 are kept. **Settings → Restore from a backup** puts any of them back.
 Nothing is sent anywhere except the price requests listed above.
 
 ## Build from source
@@ -103,7 +103,7 @@ MIT. Contributions are welcome.
 
 - **كل عملية شراء وبيع**: السعر المدفوع، الرسوم، أجور الصياغة، التاريخ، الملاحظات، ومكان الحفظ.
 - **متوسط التكلفة والربح/الخسارة** بالدولار والليرة. كل عملية تحفظ سعر الدولار في يومها، فيبقى الربح صحيحاً حتى لو تغيّرت الليرة.
-- **أسعار مباشرة** مع مصادر احتياطية. تُحفظ آخر الأسعار ليعمل التطبيق دون إنترنت أو أثناء انقطاع الكهرباء.
+- **أسعار مباشرة** مع مصادر احتياطية. تُحفظ آخر الأسعار ليعمل التطبيق دون إنترنت أو أثناء انقطاع الكهرباء، وإذا بقي مصدر متوقفاً حتى أصبحت الأسعار المحفوظة قديمة يظهر تنبيه بذلك مع زر لإعادة المحاولة.
 - **مصمم لسوريا**:
   - سعر الدولار في السوق (شراء/مبيع) وأسعار الذهب السوري حسب العيار من موقع الليرة اليوم (sp-today.com).
   - الليرة الجديدة والقديمة: تُحوَّل المبالغ القديمة تلقائياً (÷100).
@@ -115,7 +115,7 @@ MIT. Contributions are welcome.
 - **سجل الإشعارات**: تُحفظ كل التنبيهات وتحذيرات الميزانية مع عدّاد لغير المقروء.
 - **الدخل والمصاريف**: سجّل الراتب والإيجار ومصروف البيت والفواتير وفئاتك الخاصة، واعرف كم دخل وكم صرفت وكم وفّرت كل شهر بالدولار والليرة حسب سعر كل يوم، مع رسم لآخر 12 شهراً وتوزيع حسب الفئة.
 - **عربي وإنكليزي**، من اليمين لليسار، وضع داكن وفاتح، وزر لإخفاء الأرقام.
-- **نسخ احتياطي**: نسخة تلقائية يومية (حتى لو بقي التطبيق مفتوحاً أياماً)، ونسخة قبل كل تحديث لقاعدة البيانات، وتصدير واستيراد JSON، وتصدير CSV لبرنامج Excel.
+- **نسخ احتياطي**: نسخة تلقائية يومية (حتى لو بقي التطبيق مفتوحاً أياماً)، ونسخة قبل كل تحديث لقاعدة البيانات، وتصدير واستيراد JSON، وتصدير CSV لبرنامج Excel. **الاستعادة** من أي نسخة من صفحة الإعدادات (نسخة سطح المكتب): تُحفظ بياناتك الحالية أولاً، فيمكن التراجع عن الاستعادة نفسها.
 - **استيراد الدخل والمصاريف** من ملف CSV المُصدَّر من التطبيق، حتى بعد تعديله في Excel: معاينة أولاً، وتخطّي ما هو موجود، وإمكانية التراجع.
 - **جديد في 0.2**:
   - **تنبيهات الأسعار**: إشعار عندما يتجاوز الذهب أو سعر الدولار أو عملة رقمية أو سهم أو قيمة أصولك سعراً تختاره.

@@ -551,6 +551,12 @@ export const en = {
     notOurs:
       'This doesn’t look like an income & expenses file from Asset Tracker. It needs date, kind, amount and currency columns, like the file from Export (.csv).',
   },
+  stale: {
+    title: 'Prices may be out of date',
+    body: (sources: string, ago: string) =>
+      `${sources}: the price sources are not answering, last update ${ago}. Values that use these prices may be out of date.`,
+    retry: 'Try again',
+  },
   restore: {
     title: 'Restore from a backup',
     hint: 'Brings back your data as it was in that copy. A copy of your current data is saved first, so you can always come back to it.',

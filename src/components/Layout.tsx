@@ -8,6 +8,7 @@ import type { Route } from '../state/router';
 import { PRICE_GROUPS, useStore } from '../state/store';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Flash, useFmt } from './Money';
+import { StalePrices } from './StalePrices';
 import { Skeleton, Toaster, cx } from './ui';
 
 function NavItem({ active, icon, label, href, badge = 0 }: { active: boolean; icon: ReactNode; label: string; href: string; badge?: number }) {
@@ -133,6 +134,7 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
         </div>
       </aside>
       <main id="main-scroll" className="min-w-0 flex-1 overflow-y-auto">
+        <StalePrices />
         {/* Keyed by page, so each page change plays a short fade-up. */}
         <div key={route.name === 'asset' ? `asset-${route.id}` : route.name} className="animate-page-in mx-auto max-w-6xl px-8 py-7">
           {/* A page that fails to draw shows a crash screen; the sidebar keeps working and another page starts fresh. */}
