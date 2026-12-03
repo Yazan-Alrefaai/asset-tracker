@@ -210,14 +210,27 @@ fn valid_backup_stamp(stamp: &str) -> bool {
     !stamp.is_empty() && stamp.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Oldest backups to delete so that only the newest `keep` remain (names sort by date).
-fn backups_to_remove(sorted_names: &[String], keep: usize) -> &[String] {
-    let keep = keep.max(1);
-    if sorted_names.len() > keep {
-        &sorted_names[..sorted_names.len() - keep]
-    } else {
-        &[]
+/// Backups to delete so that only the copies of the newest `keep_days` days remain. Every copy of a kept
+/// day stays: "Back up now", restores and imports add copies, and must not push older days out.
+/// A name without a date (not made by the app) is never deleted.
+fn backups_to_remove(sorted_names: &[String], keep_days: usize) -> Vec<String> {
+    let date = |name: &String| backup_kind(name).1;
+    let mut days: Vec<String> = sorted_names.iter().map(date).filter(|d| !d.is_empty()).collect();
+    days.sort();
+    days.dedup();
+    let keep = keep_days.max(1);
+    if days.len() <= keep {
+        return Vec::new();
     }
+    let oldest_kept = &days[days.len() - keep];
+    sorted_names
+        .iter()
+        .filter(|name| {
+            let d = date(name);
+            !d.is_empty() && d < *oldest_kept
+        })
+        .cloned()
+        .collect()
 }
 
 fn list_backups(dir: &Path) -> Vec<String> {
@@ -262,12 +275,12 @@ fn unused_stamp(dir: &Path, stamp: &str) -> String {
 
 fn prune_backups(dir: &Path, keep: usize) {
     let names = list_backups(dir);
-    for old in backups_to_remove(&names, keep) {
+    for old in &backups_to_remove(&names, keep) {
         let _ = std::fs::remove_file(dir.join(old));
     }
 }
 
-/// Copies the database to backups/asset-tracker-<stamp>.db and keeps only the newest `keep` files.
+/// Copies the database to backups/asset-tracker-<stamp>.db and keeps the copies of the newest `keep` days.
 #[tauri::command]
 pub fn db_backup(
     state: State<'_, DbState>,
@@ -525,7 +538,7 @@ mod tests {
         let old = backups_to_remove(&names, 14);
         assert_eq!(old, &names[..2]);
         assert!(backups_to_remove(&names[..3], 14).is_empty());
-        // "keep 0" still keeps one
+        // "keep 0" still keeps one day
         assert_eq!(backups_to_remove(&names[..3], 0).len(), 2);
         // A safety copy made before an upgrade sorts with that day's copies, so it is cleaned up in turn.
         let mut mixed = vec![
@@ -535,7 +548,20 @@ mod tests {
             "asset-tracker-2026-12-03.db".to_string(),
         ];
         mixed.sort();
-        assert_eq!(backups_to_remove(&mixed, 2), &["asset-tracker-2026-12-01.db".to_string(), "asset-tracker-2026-12-02-before-v6.db".to_string()]);
+        assert_eq!(backups_to_remove(&mixed, 2), &["asset-tracker-2026-12-01.db".to_string()]);
+    }
+
+    #[test]
+    fn a_busy_day_does_not_push_older_days_out() {
+        // 13 earlier daily copies, then a day with many copies (by hand, restores, an update).
+        let mut names: Vec<String> = (1..=13).map(|d| format!("asset-tracker-2026-11-{d:02}.db")).collect();
+        names.extend((0..20).map(|i| format!("asset-tracker-2026-12-03-{:06}-before-restore.db", 140000 + i)));
+        names.extend(["asset-tracker-2026-12-03.db", "asset-tracker-2026-12-03-manual.db", "asset-tracker-2026-12-03-manual-2.db"].map(String::from));
+        names.push("asset-tracker-my-own-copy.db".to_string()); // not made by the app: never deleted
+        assert!(backups_to_remove(&names, 14).is_empty());
+        // A 15th day removes only the oldest day.
+        names.push("asset-tracker-2026-12-04.db".to_string());
+        assert_eq!(backups_to_remove(&names, 14), vec!["asset-tracker-2026-11-01.db".to_string()]);
     }
 
     // ---------- restore ----------
@@ -750,10 +776,9 @@ mod tests {
         );
         assert_eq!(asset_names(&open_snapshot(&backups.join(&first)).unwrap()), vec!["Gold ring"]);
         assert!(asset_names(&open_snapshot(&backups.join(&second)).unwrap()).is_empty());
-        // Oldest first, so the clean-up removes the first copy of a day before its later ones.
-        assert_eq!(list_backups(&backups), vec![first.clone(), second, third]);
+        // Oldest first (the list shows them newest first).
+        assert_eq!(list_backups(&backups), vec![first, second, third]);
         assert!(list_backups(&backups).iter().all(|n| backup_kind(n).0 == "daily"));
-        assert_eq!(backups_to_remove(&list_backups(&backups), 2), &[first]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
