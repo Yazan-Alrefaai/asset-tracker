@@ -13,7 +13,8 @@ import { checkBudget } from './budget';
 import { runRecurring } from './recurring';
 import { groupTxs } from './derived';
 import { refreshPrices, startPriceEngine } from './prices';
-import { errorText, type PriceGroup, toastUndo, useStore } from './store';
+import { errorText, type PriceGroup, toast, toastUndo, useStore } from './store';
+import { RESTORED_KEY } from './files';
 import { MESSAGES } from '../i18n';
 import { announceChange, onChange, onTrayRefresh } from './sync';
 import { watchTray } from './tray';
@@ -82,6 +83,7 @@ async function doBoot(): Promise<void> {
     }
     useStore.setState({ settings, ready: true });
     writeUiCache(settings);
+    sayWhatWasRestored();
     startPriceEngine(afterPrices);
     scheduleAlertCheck(3000);
     void checkBudget();
@@ -97,6 +99,18 @@ async function doBoot(): Promise<void> {
     void reopenWidgets();
   } catch (e) {
     useStore.setState({ bootError: errorText(e) });
+  }
+}
+
+/** After a restore the app reloads; this tells the user which backup is now in use. */
+function sayWhatWasRestored(): void {
+  try {
+    const when = sessionStorage.getItem(RESTORED_KEY);
+    if (!when) return;
+    sessionStorage.removeItem(RESTORED_KEY);
+    toast(MESSAGES[useStore.getState().settings.language].restore.done(when), 'ok', 10_000);
+  } catch {
+    /* storage may be unavailable */
   }
 }
 
