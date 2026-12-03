@@ -78,7 +78,8 @@ export function RestoreBackups({ onRestored = () => window.location.reload() }: 
       )}
       <ConfirmModal
         open={!!chosen}
-        message={chosen ? t.restore.confirm(when(chosen)) : ''}
+        // Several copies can share a date, so the message names which one.
+        message={chosen ? t.restore.confirm(`${when(chosen)} (${t.restore.kinds[chosen.kind]})`) : ''}
         confirmLabel={t.restore.confirmTitle}
         onClose={() => setChosen(null)}
         onConfirm={async () => {

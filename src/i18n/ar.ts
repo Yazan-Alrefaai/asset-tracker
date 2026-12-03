@@ -293,7 +293,7 @@ export const ar: Messages = {
     openFolder: 'إظهار في المجلد',
     backupNow: 'نسخ احتياطي الآن',
     backupSaved: 'تم حفظ النسخة الاحتياطية',
-    autoBackup: 'تُنشأ نسخة احتياطية تلقائياً كل يوم (يُحتفظ بآخر 14 نسخة).',
+    autoBackup: 'تُنشأ نسخة احتياطية تلقائياً كل يوم (يُحتفظ بنسخ آخر 14 يوماً).',
     lastBackup: (d: string) => `آخر نسخة تلقائية: ${d}`,
     exportJson: 'تصدير نسخة احتياطية (.json)',
     exportCsv: 'تصدير العمليات (.csv)',

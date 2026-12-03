@@ -64,7 +64,7 @@ All data is in one SQLite file in your user folder, never in this repository:
 - macOS: `~/Library/Application Support/com.assettracker.desktop/asset-tracker.db`
 - Windows: `%APPDATA%\com.assettracker.desktop\asset-tracker.db`
 
-A copy is made every day in the `backups` folder next to it, and the last 14 are kept. **Settings → Restore from a backup** puts any of them back.
+A copy is made every day in the `backups` folder next to it, and the copies from the last 14 days are kept (a backup never replaces another). **Settings → Restore from a backup** puts any of them back.
 Nothing is sent anywhere except the price requests listed above.
 
 ## Build from source

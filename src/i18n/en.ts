@@ -291,7 +291,7 @@ export const en = {
     openFolder: 'Show in folder',
     backupNow: 'Back up now',
     backupSaved: 'Backup saved',
-    autoBackup: 'A backup is made automatically every day (the last 14 are kept).',
+    autoBackup: 'A backup is made automatically every day (copies from the last 14 days are kept).',
     lastBackup: (d: string) => `Last automatic backup: ${d}`,
     exportJson: 'Export backup (.json)',
     exportCsv: 'Export transactions (.csv)',

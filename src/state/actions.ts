@@ -14,7 +14,7 @@ import { runRecurring } from './recurring';
 import { groupTxs } from './derived';
 import { refreshPrices, startPriceEngine } from './prices';
 import { errorText, type PriceGroup, toast, toastUndo, useStore } from './store';
-import { RESTORED_KEY } from './files';
+import { RESTORED_KEY, restoreSafetyStamp } from './files';
 import { MESSAGES } from '../i18n';
 import { announceChange, onChange, onTrayRefresh } from './sync';
 import { watchTray } from './tray';
@@ -354,12 +354,21 @@ const backupToday = dailyOnce({
   lastDone: () => useStore.getState().settings.lastBackupDate,
   run: async () => {
     const day = todayLocal();
-    await backupNow();
+    await backupNow(day);
     await saveSettings({ lastBackupDate: day });
   },
 });
 
-export async function backupNow(): Promise<string> {
+/**
+ * Desktop app: a database copy now. The name says why it was made: "Back up now" is a copy saved by hand,
+ * the daily job passes the bare date. A name already used that day gets "-2", "-3" (never replaced).
+ */
+export async function backupNow(stamp = `${todayLocal()}-manual`): Promise<string> {
   const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<string>('db_backup', { stamp: todayLocal(), keep: 14 });
+  return invoke<string>('db_backup', { stamp, keep: 14 });
+}
+
+/** Desktop app: the safety copy made before importing a JSON backup over the current data. */
+export function backupBeforeImport(): Promise<string> {
+  return backupNow(restoreSafetyStamp());
 }

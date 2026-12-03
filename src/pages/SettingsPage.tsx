@@ -13,7 +13,7 @@ import { getDb } from '../lib/db';
 import { isTauri } from '../lib/platform';
 import { TRAY_ITEMS, type Language, type Theme } from '../lib/settings';
 import { APP_VERSION } from '../lib/version';
-import { backupNow, reloadData, saveSettings } from '../state/actions';
+import { backupBeforeImport, backupNow, reloadData, saveSettings } from '../state/actions';
 import { portfolioName } from '../state/derived';
 import { getDbInfo, openDataFolder, openTextFile, saveTextFile, type DbInfo } from '../state/files';
 import { errorText, toast, useStore } from '../state/store';
@@ -86,7 +86,7 @@ export function SettingsPage() {
     if (!pendingImport) return;
     try {
       const b = parseBackup(pendingImport);
-      if (isTauri) await backupNow(); // safety copy of the current data first
+      if (isTauri) await backupBeforeImport(); // safety copy of the current data first
       await restoreBackup(await getDb(), b);
       const { settings } = b;
       if (Object.keys(settings).length) useStore.setState((st) => ({ settings: { ...st.settings, ...settings, lastBackupDate: st.settings.lastBackupDate } }));
