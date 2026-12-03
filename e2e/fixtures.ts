@@ -14,6 +14,7 @@ export const PRICES = {
   xau: 3600,
   xag: 43,
   btc: 60_000,
+  pol: 0.07,
   spy: 700,
 };
 
@@ -35,8 +36,12 @@ function answer(target: URL): { status: number; contentType: string; body: strin
   switch (target.hostname) {
     case 'api.gold-api.com':
       return json({ price: target.pathname.endsWith('XAG') ? PRICES.xag : PRICES.xau, updatedAt: now });
-    case 'api.coingecko.com':
-      return json({ bitcoin: { usd: PRICES.btc, usd_24h_change: 1.2 } });
+    case 'api.coingecko.com': {
+      // Answers the coins asked for, like the real API.
+      const usd: Record<string, number> = { bitcoin: PRICES.btc, 'polygon-ecosystem-token': PRICES.pol };
+      const ids = (target.searchParams.get('ids') ?? '').split(',').filter((id) => id in usd);
+      return json(Object.fromEntries(ids.map((id) => [id, { usd: usd[id], usd_24h_change: 1.2 }])));
+    }
     case 'query1.finance.yahoo.com':
       return json({ chart: { result: [{ meta: { currency: 'USD', regularMarketPrice: PRICES.spy, longName: 'SPDR S&P 500' } }] } });
     case 'open.er-api.com':
