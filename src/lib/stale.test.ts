@@ -3,9 +3,9 @@ import { sourcesInUse, staleSources } from './stale';
 
 const now = Date.parse('2026-12-03T12:00:00Z');
 const hoursAgo = (h: number) => new Date(now - h * 3600_000).toISOString();
-const ok = { lastError: null };
-const failing = { lastError: 'HTTP 503' };
-const status = (over: Partial<Record<'metals' | 'syp' | 'crypto' | 'stocks', { lastError: string | null }>>) => ({
+const ok = { failures: 0 };
+const failing = { failures: 2 };
+const status = (over: Partial<Record<'metals' | 'syp' | 'crypto' | 'stocks', { failures: number }>>) => ({
   metals: ok,
   syp: ok,
   crypto: ok,
@@ -18,6 +18,12 @@ describe('out-of-date prices', () => {
   it('warns when a source keeps failing and its prices are older than its limit', () => {
     const quotes = { a: q('metal:XAU', 4), b: q('metal:XAG', 5) };
     expect(staleSources(status({ metals: failing }), quotes, now)).toEqual([{ source: 'metals', fetchedAt: hoursAgo(4) }]);
+  });
+
+  it('does not warn on one failed fetch, e.g. right after the computer wakes up, before Wi-Fi is back', () => {
+    const quotes = { a: q('metal:XAU', 9) };
+    expect(staleSources(status({ metals: { failures: 1 } }), quotes, now)).toEqual([]);
+    expect(staleSources(status({ metals: { failures: 2 } }), quotes, now)).toHaveLength(1);
   });
 
   it('does not warn for a short outage', () => {

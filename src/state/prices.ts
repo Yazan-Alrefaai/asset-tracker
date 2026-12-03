@@ -83,10 +83,10 @@ async function runGroup(g: PriceGroup): Promise<void> {
     const quotes = await fetchGroup(g);
     if (!quotes.length) throw new Error('no prices returned');
     await saveQuotes(quotes);
-    setStatus(g, { running: false, lastOk: new Date().toISOString(), lastError: null });
+    setStatus(g, { running: false, lastOk: new Date().toISOString(), lastError: null, failures: 0 });
     if (g !== 'fx') afterUpdate?.();
   } catch (e) {
-    setStatus(g, { running: false, lastError: errorText(e) });
+    setStatus(g, { running: false, lastError: errorText(e), failures: useStore.getState().status[g].failures + 1 });
   }
 }
 

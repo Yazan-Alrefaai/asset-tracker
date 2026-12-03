@@ -69,14 +69,21 @@ export async function failPriceSources(page: Page): Promise<() => Promise<void>>
 
 /**
  * Opens the app with the browser clock under the test's control, lets the first prices load, then
- * makes the sources fail and moves time on a day: the saved prices are now old and the banner shows.
+ * makes the sources fail and moves time on a day: the saved prices are now old. One failed fetch (as
+ * when the computer wakes up before Wi-Fi is back) says nothing; the retry 90 s later fails too and
+ * the banner shows.
  */
 export async function openWithOldPrices(page: Page, hash = ''): Promise<() => Promise<void>> {
   await page.clock.install({ time: new Date('2026-12-03T09:00:00+03:00') });
   await openApp(page, hash);
   const recover = await failPriceSources(page);
   await page.clock.fastForward('25:00:00');
-  await expect(page.getByText('Prices may be out of date', { exact: true }).or(page.getByText('قد تكون الأسعار قديمة', { exact: true }))).toBeVisible();
+  // The Syrian market has failed once (the price sources list says so), and there is no banner yet.
+  await page.getByRole('link', { name: 'Live prices', exact: true }).click();
+  await expect(page.getByRole('listitem').filter({ hasText: 'Syrian market' }).getByText(/^Not reachable/)).toBeVisible();
+  await expect(page.getByText('Prices may be out of date', { exact: true })).toBeHidden();
+  await page.clock.fastForward('00:02:00');
+  await expect(page.getByText('Prices may be out of date', { exact: true })).toBeVisible();
   return recover;
 }
 

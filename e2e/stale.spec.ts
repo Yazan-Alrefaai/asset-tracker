@@ -30,7 +30,7 @@ test('warns once the Syrian market has failed for a day, and clears when it answ
   await expect(banner(page)).toBeHidden();
 });
 
-test('a held gold asset makes a three-hour outage of world metal prices worth saying', async ({ page }) => {
+test('a held silver asset makes a three-hour outage of world metal prices worth saying', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-12-03T09:00:00+03:00') });
   await openApp(page);
   await page.getByRole('button', { name: 'Add asset' }).first().click();
@@ -44,5 +44,6 @@ test('a held gold asset makes a three-hour outage of world metal prices worth sa
 
   await failPriceSources(page);
   await page.clock.fastForward('03:30:00');
+  await page.clock.fastForward('00:02:00'); // the retry fails too
   await expect(page.getByText(/^Gold & silver: the price sources are not answering, last update [34] hours ago\./)).toBeVisible();
 });

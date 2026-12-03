@@ -12,8 +12,8 @@ const { StalePrices } = await import('./StalePrices');
 const NOW = Date.parse('2026-12-03T12:00:00Z');
 const hoursAgo = (h: number) => new Date(NOW - h * 3600_000).toISOString();
 const quote = (key: string, h: number) => ({ key, price: 1, currency: 'USD', source: 'x', bid: null, ask: null, asOf: null, fetchedAt: hoursAgo(h), extra: null });
-const good: GroupStatus = { running: false, lastAttempt: NOW - 60_000, lastOk: hoursAgo(5), lastError: null };
-const bad: GroupStatus = { ...good, lastError: 'HTTP 503' };
+const good: GroupStatus = { running: false, lastAttempt: NOW - 60_000, lastOk: hoursAgo(5), lastError: null, failures: 0 };
+const bad: GroupStatus = { ...good, lastError: 'HTTP 503', failures: 2 };
 const gold = { id: 1, portfolioId: 1, type: 'gold', name: 'Gold', symbol: 'XAU', unit: 'g', unitGrams: 1, purity: 0.875, form: '', priceCurrency: null, manualPrice: null, useManualPrice: false, location: '', notes: '', archived: false, createdAt: '' } as const;
 
 function setup(status: Partial<Record<PriceGroup, GroupStatus>>, language: 'en' | 'ar' = 'en') {
