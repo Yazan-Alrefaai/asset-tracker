@@ -51,7 +51,7 @@ describe('restore from a backup', () => {
     const onRestored = await show([daily]);
     fireEvent.click(screen.getByRole('button', { name: /Restore: Dec 2, 2026, Daily copy/ }));
     const dialog = screen.getByRole('dialog', { name: 'Restore' });
-    expect(within(dialog).getByText(/Replace all your current data with the backup from Dec 2, 2026\?/)).toBeTruthy();
+    expect(within(dialog).getByText(/Replace all your current data with the backup from Dec 2, 2026 \(Daily copy\)\?/)).toBeTruthy();
     expect(desktop.restoreFromBackup).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' })));
     expect(desktop.restoreFromBackup).toHaveBeenCalledWith('asset-tracker-2026-12-02.db');

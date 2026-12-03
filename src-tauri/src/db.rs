@@ -230,27 +230,26 @@ fn list_backups(dir: &Path) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default();
-    names.sort();
+    // By name without ".db", so a day's copy sorts before its "-2" (made later), and dates stay in order.
+    names.sort_by(|a, b| a.trim_end_matches(".db").cmp(b.trim_end_matches(".db")));
     names
 }
 
-/// Writes backups/asset-tracker-<stamp>.db (replacing a file of the same name). Returns the file name.
+/// Writes backups/asset-tracker-<stamp>.db and returns the file name. Never replaces a backup: a name
+/// already taken gets "-2", "-3"… (a copy must keep the data it was made with, e.g. today's daily copy
+/// when, after a restore, another one is made the same day).
 fn make_backup(conn: &Connection, dir: &Path, stamp: &str) -> Result<String, String> {
     if !valid_backup_stamp(stamp) {
         return Err("invalid backup name".into());
     }
     std::fs::create_dir_all(dir).map_err(err)?;
-    let name = format!("asset-tracker-{stamp}.db");
-    let target = dir.join(&name);
-    if target.exists() {
-        std::fs::remove_file(&target).map_err(err)?;
-    }
-    conn.execute("VACUUM INTO ?1", [target.to_string_lossy().into_owned()])
+    let name = format!("asset-tracker-{}.db", unused_stamp(dir, stamp));
+    conn.execute("VACUUM INTO ?1", [dir.join(&name).to_string_lossy().into_owned()])
         .map_err(err)?;
     Ok(name)
 }
 
-/// A stamp whose file does not exist yet ("…-2", "…-3" if needed), so a safety copy never replaces another.
+/// A stamp whose file does not exist yet ("…-2", "…-3" if needed), so a backup never replaces another.
 fn unused_stamp(dir: &Path, stamp: &str) -> String {
     let mut candidate = stamp.to_string();
     let mut n = 2;
@@ -288,13 +287,19 @@ pub fn db_backup(
 fn backup_kind(name: &str) -> (&'static str, String) {
     let stamp = name.trim_start_matches("asset-tracker-").trim_end_matches(".db");
     let date = stamp.get(..10).filter(|d| d.len() == 10 && d.as_bytes()[4] == b'-' && d.as_bytes()[7] == b'-').unwrap_or("");
-    let kind = if !date.is_empty() && stamp == date {
+    // What follows the date, without the "-2", "-3"… of a second copy with the same name.
+    let rest = stamp.get(date.len()..).unwrap_or("");
+    let rest = match rest.rsplit_once('-') {
+        Some((head, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && !date.is_empty() => head,
+        _ => rest,
+    };
+    let kind = if !date.is_empty() && rest.is_empty() {
         "daily"
-    } else if stamp.contains("-before-restore") {
+    } else if rest.contains("-before-restore") {
         "before-restore"
-    } else if stamp.contains("-before-v") {
+    } else if rest.contains("-before-v") {
         "before-upgrade"
-    } else if stamp.ends_with("-manual") {
+    } else if rest.ends_with("-manual") {
         "manual"
     } else {
         "other"
@@ -361,11 +366,19 @@ fn restore_from(conn: &mut Connection, dir: &Path, name: &str, safety_stamp: &st
     if version > latest {
         return Err("newer-version".into());
     }
-    let safety = make_backup(conn, dir, &unused_stamp(dir, safety_stamp)).map_err(|e| format!("safety-copy-failed: {e}"))?;
+    let safety = make_backup(conn, dir, safety_stamp).map_err(|e| format!("safety-copy-failed: {e}"))?;
+    // When this computer last made its daily copy is not part of the data. Keep it, or the app would make
+    // another "daily" copy of the restored (older) data right after the reload.
+    let last_daily: Option<String> = conn
+        .query_row("SELECT value FROM settings WHERE key = 'lastBackupDate'", [], |r| r.get(0))
+        .ok();
     Backup::new(&source, conn)
         .and_then(|b| b.run_to_completion(256, Duration::ZERO, None))
         .map_err(err)?;
     apply_pragmas(conn).map_err(err)?;
+    if let Some(value) = last_daily {
+        let _ = conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('lastBackupDate', ?1)", [value]);
+    }
     Ok(safety)
 }
 
@@ -713,6 +726,58 @@ mod tests {
         assert_eq!(backup_kind("asset-tracker-2026-12-03-141500-before-restore-2.db").0, "before-restore");
         assert_eq!(backup_kind("asset-tracker-2026-12-03-manual.db").0, "manual");
         assert_eq!(backup_kind("asset-tracker-something.db"), ("other", String::new()));
+        // A second copy with the same name keeps its kind.
+        assert_eq!(backup_kind("asset-tracker-2026-12-03-2.db"), ("daily", "2026-12-03".to_string()));
+        assert_eq!(backup_kind("asset-tracker-2026-12-03-manual-2.db").0, "manual");
+        assert_eq!(backup_kind("asset-tracker-2026-12-03-before-v6-3.db").0, "before-upgrade");
+    }
+
+    #[test]
+    fn a_backup_never_replaces_an_earlier_one_with_the_same_name() {
+        // Seen for real: after restoring an old copy, the app made "today's" daily copy and the copy before
+        // an upgrade again, and the earlier ones (with the data before the restore) were overwritten.
+        let dir = temp_dir("same-name");
+        let backups = dir.join(BACKUP_DIR);
+        let conn = live(&dir, 6);
+        conn.execute("INSERT INTO assets (name) VALUES ('Gold ring')", []).unwrap();
+        let first = make_backup(&conn, &backups, "2026-12-03").unwrap();
+        conn.execute("DELETE FROM assets", []).unwrap();
+        let second = make_backup(&conn, &backups, "2026-12-03").unwrap();
+        let third = make_backup(&conn, &backups, "2026-12-03").unwrap();
+        assert_eq!(
+            [first.as_str(), second.as_str(), third.as_str()],
+            ["asset-tracker-2026-12-03.db", "asset-tracker-2026-12-03-2.db", "asset-tracker-2026-12-03-3.db"]
+        );
+        assert_eq!(asset_names(&open_snapshot(&backups.join(&first)).unwrap()), vec!["Gold ring"]);
+        assert!(asset_names(&open_snapshot(&backups.join(&second)).unwrap()).is_empty());
+        // Oldest first, so the clean-up removes the first copy of a day before its later ones.
+        assert_eq!(list_backups(&backups), vec![first.clone(), second, third]);
+        assert!(list_backups(&backups).iter().all(|n| backup_kind(n).0 == "daily"));
+        assert_eq!(backups_to_remove(&list_backups(&backups), 2), &[first]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_keeps_when_this_computer_last_made_its_daily_copy() {
+        let dir = temp_dir("last-daily");
+        let backups = dir.join(BACKUP_DIR);
+        let mut conn = live(&dir, 6);
+        conn.execute_batch(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO settings VALUES ('language', '\"ar\"');",
+        )
+        .unwrap();
+        make_backup(&conn, &backups, "2026-11-27").unwrap(); // a copy from before the first daily copy
+        conn.execute_batch(
+            "UPDATE settings SET value = '\"en\"' WHERE key = 'language';
+             INSERT INTO settings VALUES ('lastBackupDate', '\"2026-12-03\"');",
+        )
+        .unwrap();
+        restore_from(&mut conn, &backups, "asset-tracker-2026-11-27.db", "2026-12-03-140020-before-restore", 6).unwrap();
+        let get = |key: &str| conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!(get("lastBackupDate"), "\"2026-12-03\""); // so no second "daily" copy of the old data today
+        assert_eq!(get("language"), "\"ar\""); // everything else comes from the copy
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
