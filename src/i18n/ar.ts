@@ -408,7 +408,11 @@ export const ar: Messages = {
     nisab: 'النصاب',
     nisabGold: 'نصاب الذهب (85 غ)',
     nisabSilver: 'نصاب الفضة (595 غ)',
-    inKind: (grams: string, metal: string) => `أو عيناً: ${grams} غ من ${metal} الخالص`,
+    inKind: (gold: string | null, silver: string | null, restInMoney: boolean) => {
+      const metals = gold && silver ? 'ذهبك وفضتك' : gold ? 'ذهبك' : 'فضتك';
+      const grams = [gold && `${gold} غ من الذهب الخالص`, silver && `${silver} غ من الفضة الخالصة`].filter(Boolean).join(' و');
+      return `يمكن إخراج زكاة ${metals} عيناً: ${grams}.${restInMoney ? ' والباقي يُدفع نقداً.' : ''}`;
+    },
     counted: 'ما يُحتسب',
     colAsset: 'الأصل',
     colValue: 'القيمة',

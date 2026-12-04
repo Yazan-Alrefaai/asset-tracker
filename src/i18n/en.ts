@@ -406,7 +406,12 @@ export const en = {
     nisab: 'Nisab',
     nisabGold: 'Gold nisab (85 g)',
     nisabSilver: 'Silver nisab (595 g)',
-    inKind: (grams: string, metal: string) => `Or in kind: ${grams} g of pure ${metal}`,
+    /** The zakat for the counted gold/silver given as metal (grams are null when there is none). */
+    inKind: (gold: string | null, silver: string | null, restInMoney: boolean) => {
+      const metals = gold && silver ? 'gold and silver' : gold ? 'gold' : 'silver';
+      const grams = [gold && `${gold} g of pure gold`, silver && `${silver} g of pure silver`].filter(Boolean).join(' and ');
+      return `The part for your ${metals} can be given in kind: ${grams}.${restInMoney ? ' The rest is paid in money.' : ''}`;
+    },
     counted: 'What is counted',
     colAsset: 'Asset',
     colValue: 'Value',

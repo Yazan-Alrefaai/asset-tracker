@@ -107,6 +107,33 @@ describe('what counts', () => {
     const z = computeZakat(holdingsFor([ring, 100], [bar, 100]), market(), base);
     expect(z.reachesNisab).toBe(true);
     expect(z.goldGramsDue).toBeCloseTo((100 * 0.875 + 100) * ZAKAT_RATE, 6);
+    expect(z.restInMoney).toBe(false); // only gold: all of it can be given as gold
+  });
+
+  it('says when part of the zakat is for other wealth and is paid in money', () => {
+    const cash = asset({ type: 'cash', symbol: 'USD' });
+    const z = computeZakat(holdingsFor([bar, 100], [cash, 500]), market(), base);
+    expect(z.reachesNisab).toBe(true);
+    expect(z.restInMoney).toBe(true);
+    // The grams in kind cover the gold only: their value is less than the whole zakat.
+    const goldUsdPerGram = z.rows.find((r) => r.holding.asset.id === bar.id)!.valueUsd! / 100;
+    expect(z.goldGramsDue * goldUsdPerGram).toBeLessThan(z.dueUsd);
+    expect(z.dueUsd - z.goldGramsDue * goldUsdPerGram).toBeCloseTo(500 * ZAKAT_RATE, 6);
+  });
+
+  it('lowers the part in kind by the same share when debts are subtracted', () => {
+    const all = computeZakat(holdingsFor([bar, 200]), market(), base);
+    const half = all.totalUsd / 2;
+    const z = computeZakat(holdingsFor([bar, 200]), market(), { ...base, debts: half });
+    expect(z.netUsd).toBeCloseTo(half, 6);
+    expect(z.goldGramsDue).toBeCloseTo(all.goldGramsDue / 2, 6);
+    expect(z.dueUsd).toBeCloseTo(all.dueUsd / 2, 6);
+  });
+
+  it('gives nothing in kind below the nisab', () => {
+    const z = computeZakat(holdingsFor([bar, 10]), market(), base);
+    expect(z.reachesNisab).toBe(false);
+    expect([z.goldGramsDue, z.silverGramsDue, z.restInMoney]).toEqual([0, 0, false]);
   });
 
   it('skips assets that have no price yet instead of counting them as zero', () => {
