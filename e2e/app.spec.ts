@@ -240,3 +240,23 @@ test('crypto: Polygon (POL) from the list is valued at its live price', async ({
   await expect(page.getByText('-$30.00', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Live price', { exact: true }).first()).toBeVisible();
 });
+
+test('zakat: the part for gold can be given in kind', async ({ page }) => {
+  await openApp(page);
+  await page.getByRole('button', { name: 'Add asset' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /^Gold/ }).click();
+  await dialog.getByRole('button', { name: 'Add asset' }).click();
+  const buy = page.getByRole('dialog', { name: /Add buy/ });
+  // 160 g of 21K = 140 g of pure gold: above the gold nisab (85 g).
+  await buy.getByLabel('Amount (g)').fill('160');
+  await buy.getByLabel('Price per g').fill('95');
+  await buy.getByRole('button', { name: 'Save' }).click();
+  await expect(buy).toBeHidden();
+
+  await page.getByRole('link', { name: 'Zakat', exact: true }).click();
+  await expect(page.getByText('Zakat due')).toBeVisible();
+  // 2.5% of 140 g; only gold is counted, so no "rest in money".
+  await expect(page.getByText('The part for your gold can be given in kind: 3.5 g of pure gold.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Or in kind/)).toHaveCount(0);
+});

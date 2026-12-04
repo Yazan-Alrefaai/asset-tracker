@@ -78,12 +78,11 @@ export function ZakatPage() {
                 <Dual usd={z.dueUsd} syp={z.dueSyp} size="hero" className="mt-2" />
                 {(z.goldGramsDue > 0 || z.silverGramsDue > 0) && (
                   <p className="mt-3 text-sm text-ink-2">
-                    {[
-                      z.goldGramsDue > 0 ? t.zakat.inKind(f.num(z.goldGramsDue, 2), t.types.gold) : '',
-                      z.silverGramsDue > 0 ? t.zakat.inKind(f.num(z.silverGramsDue, 2), t.types.silver) : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
+                    {t.zakat.inKind(
+                      z.goldGramsDue > 0 ? f.num(z.goldGramsDue, 2) : null,
+                      z.silverGramsDue > 0 ? f.num(z.silverGramsDue, 2) : null,
+                      z.restInMoney,
+                    )}
                   </p>
                 )}
               </>

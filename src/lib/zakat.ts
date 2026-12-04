@@ -58,9 +58,14 @@ export interface ZakatResult {
   reachesNisab: boolean | null;
   dueUsd: number;
   dueSyp: number | null;
-  /** Zakat in kind for gold/silver that is counted: 2.5% of the pure grams. */
+  /**
+   * The part of the zakat due for the counted gold/silver, in pure grams, if given in kind: 2.5% of the
+   * grams, reduced in the same proportion as the wealth when debts are subtracted.
+   */
   goldGramsDue: number;
   silverGramsDue: number;
+  /** Some counted wealth is not gold or silver, so that part of the zakat is paid in money. */
+  restInMoney: boolean;
 }
 
 /** Value of one gram of pure metal in USD (Syrian market 24K price when local pricing is on). */
@@ -118,12 +123,14 @@ export function computeZakat(holdings: Holding[], m: Market, o: ZakatOptions): Z
   let totalSyp: number | null = 0;
   let goldGrams = 0;
   let silverGrams = 0;
+  let restInMoney = false;
   for (const r of rows) {
     if (!r.included) continue;
     totalUsd += r.valueUsd ?? 0;
     totalSyp = totalSyp == null || r.valueSyp == null ? null : totalSyp + r.valueSyp;
     if (r.holding.asset.type === 'gold') goldGrams += r.fineGrams ?? 0;
-    if (r.holding.asset.type === 'silver') silverGrams += r.fineGrams ?? 0;
+    else if (r.holding.asset.type === 'silver') silverGrams += r.fineGrams ?? 0;
+    else if ((r.valueUsd ?? 0) > 0) restInMoney = true;
   }
 
   const rate = usdPerUnit(m, o.debtsCurrency);
@@ -132,6 +139,8 @@ export function computeZakat(holdings: Holding[], m: Market, o: ZakatOptions): Z
   const netSyp = totalSyp == null ? null : Math.max(0, totalSyp - (usdToSyp(m, debtsUsd ?? 0) ?? 0));
   const reachesNisab = nisabUsd == null ? null : netUsd >= nisabUsd && netUsd > 0;
   const due = reachesNisab === true;
+  // Debts lower the zakat, so they lower the part given in kind by the same share.
+  const share = due && totalUsd > 0 ? netUsd / totalUsd : 0;
 
   return {
     rows,
@@ -145,7 +154,8 @@ export function computeZakat(holdings: Holding[], m: Market, o: ZakatOptions): Z
     reachesNisab,
     dueUsd: due ? netUsd * ZAKAT_RATE : 0,
     dueSyp: due && netSyp != null ? netSyp * ZAKAT_RATE : due ? null : 0,
-    goldGramsDue: due ? goldGrams * ZAKAT_RATE : 0,
-    silverGramsDue: due ? silverGrams * ZAKAT_RATE : 0,
+    goldGramsDue: goldGrams * ZAKAT_RATE * share,
+    silverGramsDue: silverGrams * ZAKAT_RATE * share,
+    restInMoney: due && restInMoney,
   };
 }
