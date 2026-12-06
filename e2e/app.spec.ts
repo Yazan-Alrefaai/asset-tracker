@@ -260,3 +260,58 @@ test('zakat: the part for gold can be given in kind', async ({ page }) => {
   await expect(page.getByText('The part for your gold can be given in kind: 3.5 g of pure gold.', { exact: true })).toBeVisible();
   await expect(page.getByText(/^Or in kind/)).toHaveCount(0);
 });
+
+test('emergency fund: how many months of spending the cash covers, against a goal', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-06T10:00:00'));
+  await openApp(page, '#/cashflow');
+  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Emergency fund' }) });
+  // Before anything is recorded.
+  await expect(card.getByText('Needs one full month of expenses, or your own monthly amount.')).toBeVisible();
+
+  // A full month of spending: $1,000 in November.
+  await page.getByRole('button', { name: 'Add expense' }).first().click();
+  const form = page.getByRole('dialog', { name: 'Add expense' });
+  await form.getByLabel('Date').fill('2026-11-03');
+  await form.getByLabel('Amount').fill('1000');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toBeHidden();
+  await expect(card.getByText('0.0 months')).toBeVisible();
+  await expect(card.getByText(/^No cash recorded yet/)).toBeVisible();
+
+  // $4,000 in cash.
+  await page.getByRole('link', { name: 'Dashboard' }).click();
+  await page.getByRole('button', { name: 'Add asset' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /^Cash/ }).click();
+  await dialog.getByRole('button', { name: 'Add asset' }).click();
+  const buy = page.getByRole('dialog', { name: /Add buy/ });
+  await buy.getByLabel(/^Amount/).fill('4000');
+  await buy.getByRole('button', { name: 'Save' }).click();
+  await expect(buy).toBeHidden();
+
+  await page.getByRole('link', { name: 'Income & expenses' }).click();
+  await expect(card.getByText('4.0 months')).toBeVisible();
+  await expect(card.getByRole('progressbar', { name: 'Emergency fund' })).toHaveAttribute('aria-valuetext', '4.0 of 6 months');
+  await expect(card.getByText('$2,000.00 more to reach 6 months.')).toBeVisible();
+  await expect(card.getByText(/^Spending: \$1,000\.00 a month/)).toBeVisible();
+
+  // Own amount: $500 a month with a 3-month goal.
+  await card.getByRole('button', { name: 'Set goal' }).click();
+  const goal = page.getByRole('dialog', { name: 'Emergency fund' });
+  await goal.getByRole('radio', { name: '3 months' }).click();
+  await goal.getByRole('radio', { name: 'My own amount' }).click();
+  await goal.getByLabel('Spending per month').fill('500');
+  await goal.getByRole('button', { name: 'Save' }).click();
+  await expect(goal).toBeHidden();
+  await expect(card.getByText('8.0 months')).toBeVisible();
+  await expect(card.getByText('You have reached your 3-month goal.')).toBeVisible();
+
+  // Saved: still there after a reload. The browser demo writes its database to localStorage shortly
+  // after a change, so wait until the saved copy has the new setting in it.
+  await expect
+    .poll(() => page.evaluate(() => atob(localStorage.getItem('asset-tracker:browser-db') ?? '').includes('emergencyMonthly')))
+    .toBe(true);
+  await page.reload();
+  await expect(card.getByText('8.0 months')).toBeVisible();
+  await expect(card.getByText('· your own amount')).toBeVisible();
+});

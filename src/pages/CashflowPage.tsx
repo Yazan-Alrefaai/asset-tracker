@@ -2,6 +2,7 @@ import { Copy, Download, Minus, Pencil, PiggyBank, Plus, Receipt, Repeat, Search
 import { useMemo, useState } from 'react';
 import { BudgetForm } from '../components/BudgetForm';
 import { CashflowChart, EXPENSE_COLOR, INCOME_COLOR } from '../components/CashflowChart';
+import { EmergencyCard } from '../components/EmergencyFund';
 import { FlowForm, type FlowFormProps } from '../components/FlowForm';
 import { ImportFlowsDialog } from '../components/ImportFlowsDialog';
 import { looksGarbled } from '../lib/csv';
@@ -451,6 +452,7 @@ export function CashflowPage() {
             }
           />
         </Card>
+        <EmergencyCard />
         {modals}
       </>
     );
@@ -505,6 +507,7 @@ export function CashflowPage() {
       {sypMissing && <p className="mt-2 text-xs text-warn">{t.cashflow.noSypRate}</p>}
 
       <BudgetCard month={period.kind === 'month' ? period.key : thisMonth} onEdit={() => setEditingBudget(true)} />
+      <EmergencyCard />
       <RecurringCard />
 
       <Card title={t.cashflow.chartTitle} className="mt-4">

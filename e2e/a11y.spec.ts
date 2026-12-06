@@ -118,3 +118,57 @@ for (const lang of ['en', 'ar'] as const) {
     await expectNoViolations(page, `import preview (${lang})`);
   });
 }
+
+/** A month of spending ($1,000 in November) and $2,000 in cash: under 3 months, so the warning shows. */
+async function addEmergencyData(page: Page): Promise<void> {
+  await openApp(page, '#/cashflow');
+  await page.getByRole('button', { name: 'Add expense' }).first().click();
+  const form = page.getByRole('dialog', { name: 'Add expense' });
+  await form.getByLabel('Date').fill('2026-11-03');
+  await form.getByLabel('Amount').fill('1000');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toBeHidden();
+  await page.goto('/#/');
+  await page.getByRole('button', { name: 'Add asset' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /^Cash/ }).click();
+  await dialog.getByRole('button', { name: 'Add asset' }).click();
+  const buy = page.getByRole('dialog', { name: /Add buy/ });
+  await buy.getByLabel(/^Amount/).fill('2000');
+  await buy.getByRole('button', { name: 'Save' }).click();
+  await expect(buy).toBeHidden();
+}
+
+const EMERGENCY_TEXT = {
+  en: { title: 'Emergency fund', set: 'Set goal', own: 'My own amount', amount: 'Spending per month', save: 'Save', reached: /reached your 6-month goal/ },
+  ar: { title: 'صندوق الطوارئ', set: 'تحديد الهدف', own: 'مبلغ أحدده', amount: 'المصاريف في الشهر', save: 'حفظ', reached: /وصلت إلى هدفك/ },
+};
+
+for (const lang of ['en', 'ar'] as const) {
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`the emergency fund card and its form pass accessibility checks (${lang}, ${scheme})`, async ({ page }) => {
+      const T = EMERGENCY_TEXT[lang];
+      await page.clock.setFixedTime(new Date('2026-12-06T10:00:00'));
+      await page.emulateMedia({ colorScheme: scheme });
+      await addEmergencyData(page);
+      await setLanguage(page, lang);
+      await page.goto('/#/cashflow');
+      const card = page.locator('section', { has: page.getByRole('heading', { name: T.title }) });
+      await expect(card.getByRole('progressbar')).toBeVisible();
+      await expectNoViolations(page, `emergency fund, under 3 months (${lang}, ${scheme})`);
+
+      await card.getByRole('button', { name: T.set }).click();
+      const goal = page.getByRole('dialog');
+      await goal.getByRole('radio', { name: T.own }).click();
+      await expect(goal.getByLabel(T.amount)).toBeVisible();
+      await expectNoViolations(page, `emergency fund form (${lang}, ${scheme})`);
+
+      // $2,000 against $100 a month: the goal is reached.
+      await goal.getByLabel(T.amount).fill('100');
+      await goal.getByRole('button', { name: T.save }).click();
+      await expect(goal).toBeHidden();
+      await expect(card.getByText(T.reached)).toBeVisible();
+      await expectNoViolations(page, `emergency fund, goal reached (${lang}, ${scheme})`);
+    });
+  }
+}
