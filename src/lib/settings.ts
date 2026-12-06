@@ -1,3 +1,5 @@
+import { DEFAULT_EMERGENCY_TARGET, isEmergencyTarget, type EmergencyTarget } from './emergency';
+
 export type Language = 'en' | 'ar';
 export type Theme = 'system' | 'light' | 'dark';
 
@@ -52,6 +54,12 @@ export interface Settings {
   budgetAlerts: boolean;
   /** Last budget warning sent, as "YYYY-MM:80" or "YYYY-MM:100" (so each one is sent once a month). */
   budgetNotified: string;
+
+  /** Emergency fund goal, in months of spending (3, 6 or 12). */
+  emergencyMonths: EmergencyTarget;
+  /** Your own monthly spending for the emergency fund (null = average of recorded expenses). */
+  emergencyMonthly: number | null;
+  emergencyCurrency: 'USD' | 'SYP';
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -80,6 +88,9 @@ export const DEFAULT_SETTINGS: Settings = {
   budgetPortfolio: null,
   budgetAlerts: true,
   budgetNotified: '',
+  emergencyMonths: DEFAULT_EMERGENCY_TARGET,
+  emergencyMonthly: null,
+  emergencyCurrency: 'USD',
 };
 
 export function initialLanguage(): Language {
@@ -116,6 +127,10 @@ export function parseSettings(rows: { key: string; value: string }[]): Settings 
   if (s.budgetCurrency !== 'USD' && s.budgetCurrency !== 'SYP') s.budgetCurrency = 'USD';
   if (s.budgetMonthly != null && !(typeof s.budgetMonthly === 'number' && s.budgetMonthly > 0)) s.budgetMonthly = null;
   if (s.budgetPortfolio != null && typeof s.budgetPortfolio !== 'number') s.budgetPortfolio = null;
+  if (!isEmergencyTarget(s.emergencyMonths)) s.emergencyMonths = DEFAULT_EMERGENCY_TARGET;
+  if (s.emergencyMonthly != null && !(typeof s.emergencyMonthly === 'number' && s.emergencyMonthly > 0 && Number.isFinite(s.emergencyMonthly)))
+    s.emergencyMonthly = null;
+  if (s.emergencyCurrency !== 'USD' && s.emergencyCurrency !== 'SYP') s.emergencyCurrency = 'USD';
   return s;
 }
 

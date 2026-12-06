@@ -19,6 +19,7 @@ Record what you paid, see **live prices**, and see your **profit/loss in US doll
 - **Repeating every month**: salary, rent, internet or the generator are added automatically on their day.
 - **Undo**: deleting a buy, sell, income, expense or alert can be undone for a few seconds.
 - **Monthly budget**: set a spending limit in USD or SYP and get a warning at 80% and when you go over.
+- **Emergency fund**: how many months of spending your cash would cover, against a goal of 3, 6 or 12 months, and how much more you need. Spending is the average of your last full months of expenses, or your own monthly amount.
 - **Notification history**: every alert and budget warning is kept, with an unread badge, so nothing is missed.
 - **Income & expenses**: record salary, rent, groceries, bills and your own categories. See monthly income, spending and how much you kept, in USD and SYP at each day's rate, with a 12-month chart and a breakdown by category.
 - **Dashboard**: total value, allocation, value over time, and all holdings.
@@ -112,6 +113,7 @@ MIT. Contributions are welcome.
 - **قيود متكررة كل شهر**: الراتب والإيجار والإنترنت والأمبيرات تُضاف تلقائياً في يومها.
 - **التراجع**: يمكن التراجع عن الحذف خلال ثوانٍ.
 - **الميزانية الشهرية**: حدّد سقفاً للمصاريف بالدولار أو الليرة، ويصلك تنبيه عند 80% وعند تجاوزه.
+- **صندوق الطوارئ**: كم شهراً من مصاريفك تكفيها نقودك، مقابل هدف 3 أو 6 أو 12 شهراً، وكم ينقصك للوصول إليه. المصاريف هي متوسط آخر أشهرك الكاملة، أو مبلغ شهري تحدده أنت.
 - **سجل الإشعارات**: تُحفظ كل التنبيهات وتحذيرات الميزانية مع عدّاد لغير المقروء.
 - **الدخل والمصاريف**: سجّل الراتب والإيجار ومصروف البيت والفواتير وفئاتك الخاصة، واعرف كم دخل وكم صرفت وكم وفّرت كل شهر بالدولار والليرة حسب سعر كل يوم، مع رسم لآخر 12 شهراً وتوزيع حسب الفئة.
 - **عربي وإنكليزي**، من اليمين لليسار، وضع داكن وفاتح، وزر لإخفاء الأرقام.

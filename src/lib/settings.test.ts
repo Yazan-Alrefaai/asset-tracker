@@ -66,3 +66,31 @@ describe('budget settings', () => {
     expect(bad).toMatchObject({ budgetMonthly: null, budgetCurrency: 'USD', budgetPortfolio: null });
   });
 });
+
+describe('emergency fund settings', () => {
+  it('defaults to a 6-month goal from recorded expenses', () => {
+    expect(parseSettings([])).toMatchObject({ emergencyMonths: 6, emergencyMonthly: null, emergencyCurrency: 'USD' });
+  });
+
+  it('reads saved values and drops broken ones', () => {
+    const ok = parseSettings([
+      { key: 'emergencyMonths', value: '12' },
+      { key: 'emergencyMonthly', value: '250000' },
+      { key: 'emergencyCurrency', value: '"SYP"' },
+    ]);
+    expect(ok).toMatchObject({ emergencyMonths: 12, emergencyMonthly: 250000, emergencyCurrency: 'SYP' });
+    for (const [months, monthly, currency] of [
+      ['7', '0', '"EUR"'],
+      ['"6"', '"500"', '5'],
+      ['-3', '-100', 'null'],
+      ['null', '[500]', '"usd"'],
+    ]) {
+      const bad = parseSettings([
+        { key: 'emergencyMonths', value: months },
+        { key: 'emergencyMonthly', value: monthly },
+        { key: 'emergencyCurrency', value: currency },
+      ]);
+      expect(bad).toMatchObject({ emergencyMonths: 6, emergencyMonthly: null, emergencyCurrency: 'USD' });
+    }
+  });
+});
