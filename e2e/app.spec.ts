@@ -315,3 +315,89 @@ test('emergency fund: how many months of spending the cash covers, against a goa
   await expect(card.getByText('8.0 months')).toBeVisible();
   await expect(card.getByText('· your own amount')).toBeVisible();
 });
+
+test('price history: one price a day, with the average cost', async ({ page }) => {
+  const gold21 = { buy: PRICES.gold21Buy, sell: PRICES.gold21Sell };
+  try {
+    await page.clock.install({ time: new Date('2026-12-05T09:00:00+03:00') });
+    await openApp(page);
+    await page.getByRole('button', { name: 'Add asset' }).first().click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: /^Gold/ }).click();
+    await dialog.getByRole('button', { name: 'Add asset' }).click();
+    const buy = page.getByRole('dialog', { name: /Add buy/ });
+    await buy.getByLabel('Amount (g)').fill('10');
+    await buy.getByLabel('Price per g').fill('95');
+    await buy.getByRole('button', { name: 'Save' }).click();
+    await expect(buy).toBeHidden();
+
+    const card = page.locator('section', { has: page.getByRole('heading', { name: 'Price history' }) });
+    await expect(card.getByText('Price per g', { exact: true })).toBeVisible();
+    // The price is saved a few seconds after a change.
+    await page.clock.fastForward('00:00:05');
+    await expect(card.getByText('First price saved on Dec 5, 2026. The line starts on the second day.')).toBeVisible();
+    await expect(card.locator('svg.recharts-surface')).toHaveCount(0);
+
+    // The next day gold is 3% dearer. The prices update, and the second day is saved.
+    PRICES.gold21Buy = gold21.buy * 1.03;
+    PRICES.gold21Sell = gold21.sell * 1.03;
+    await page.clock.fastForward('24:00:00');
+    await expect(async () => {
+      await page.clock.fastForward('00:00:05');
+      await expect(card.getByText(/Saved since Dec 5, 2026 · 2 days\./)).toBeVisible({ timeout: 500 });
+    }).toPass();
+    await expect(card.locator('svg.recharts-surface')).toBeVisible();
+    await expect(card.getByText('(+3.00%)')).toBeVisible();
+    await expect(card.getByText('since Dec 5, 2026', { exact: true })).toBeVisible();
+    // Paid $95 a gram: the dashed line is labelled.
+    await expect(card.getByText('Your average cost')).toBeVisible();
+
+    // In pounds the move is the same 3%.
+    await card.getByRole('radio', { name: 'SYP' }).click();
+    await expect(card.getByRole('radio', { name: 'SYP' })).toHaveAttribute('aria-checked', 'true');
+    await expect(card.getByText('(+3.00%)')).toBeVisible();
+
+    // Hiding numbers hides what you paid, not the market price.
+    await page.getByRole('button', { name: 'Hide numbers' }).click();
+    await expect(card.getByText('Your average cost')).toBeHidden();
+    await expect(card.getByText('(+3.00%)')).toBeVisible();
+  } finally {
+    PRICES.gold21Buy = gold21.buy;
+    PRICES.gold21Sell = gold21.sell;
+  }
+});
+
+test('price history: a day a price could not update is left out, not copied from the day before', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-05T09:00:00+03:00') });
+  await openApp(page);
+  await page.getByRole('button', { name: 'Add asset' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /^Gold/ }).click();
+  await dialog.getByRole('button', { name: 'Add asset' }).click();
+  const buy = page.getByRole('dialog', { name: /Add buy/ });
+  await buy.getByLabel('Amount (g)').fill('10');
+  await buy.getByLabel('Price per g').fill('95');
+  await buy.getByRole('button', { name: 'Save' }).click();
+  await expect(buy).toBeHidden();
+  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Price history' }) });
+  await page.clock.fastForward('00:00:05');
+  await expect(card.getByText(/^First price saved on Dec 5, 2026/)).toBeVisible();
+  await page.clock.fastForward('00:00:01'); // the browser demo writes its data 300 ms after a change
+
+  // Next morning the app starts again. World prices update, but the Syrian market (where this gold's
+  // price comes from) is down: the other updates must not save yesterday's gold price as today's.
+  await page.route('**/__proxy?**', (route) =>
+    new URL(route.request().url()).searchParams.get('url')?.includes('sp-today.com')
+      ? route.fulfill({ status: 503, contentType: 'text/plain', body: 'down for the test' })
+      : route.fallback(),
+  );
+  await page.clock.fastForward('24:00:00');
+  await page.reload();
+  await expect(page.locator('aside').getByText('USD → SYP')).toBeVisible();
+  await expect(card.getByText(/^First price saved on Dec 5, 2026/)).toBeVisible();
+  await expect(page.locator('aside').getByText('$3,600.00')).toBeVisible(); // world gold price came in
+  for (let i = 0; i < 3; i++) await page.clock.fastForward('00:00:05');
+  await expect(page.evaluate(() => new Date().getDate())).resolves.toBe(6);
+  await expect(card.getByText(/Saved since Dec 5, 2026 · 1 day\./)).toBeVisible();
+  await expect(card.locator('svg.recharts-surface')).toHaveCount(0);
+});

@@ -47,6 +47,7 @@ export function SettingsPage() {
       assets: st.assets,
       txs: st.txs,
       snapshots: st.snapshots,
+      assetPrices: st.assetPrices,
       alerts: st.alerts,
       cashflows: st.cashflows,
       recurring: st.recurring,

@@ -11,5 +11,8 @@ export const PRICE_HOSTS = [
   'sp-today.com',
 ] as const;
 
-/** Honest identification for price requests (all sources accept it; Yahoo rejects requests without one). */
-export const APP_USER_AGENT = 'AssetTracker/0.1 (personal portfolio app)';
+/**
+ * Honest identification for price requests (all sources accept it; Yahoo rejects requests without one).
+ * The version must match APP_VERSION (checked by a test). Written out because vite.config.ts imports this file.
+ */
+export const APP_USER_AGENT = 'AssetTracker/0.4.0 (personal portfolio app)';

@@ -23,6 +23,7 @@ Record what you paid, see **live prices**, and see your **profit/loss in US doll
 - **Notification history**: every alert and budget warning is kept, with an unread badge, so nothing is missed.
 - **Income & expenses**: record salary, rent, groceries, bills and your own categories. See monthly income, spending and how much you kept, in USD and SYP at each day's rate, with a 12-month chart and a breakdown by category.
 - **Dashboard**: total value, allocation, value over time, and all holdings.
+- **Price history** on each asset's page: one price saved per day (gold by karat, the dollar rate, coins, stocks, your own prices), drawn for the last week, month, 3 months, year or all, with your average cost as a dashed line. Days when the app was closed or offline are left out, not guessed.
 - **Your own price** for anything (property, a car, a business share, or the local price of an item).
 - **Arabic and English**, right-to-left layout, dark and light themes, and a "hide numbers" button.
 - **Backups**: an automatic daily copy (also while the app stays open for days), a copy before each database upgrade, JSON export/import, and CSV export for Excel (transactions, and income & expenses). **Restore** any copy from Settings (desktop): your current data is saved first, so a restore can itself be undone.
@@ -86,7 +87,7 @@ Most of the logic is TypeScript in `src/lib` (calculations, price parsers, datab
 ## Roadmap
 
 - Real macOS desktop widgets (WidgetKit)
-- Price history charts for each asset
+- Fill in price history from before the app was installed (online sources, for coins and stocks)
 - Optional sync between your own computers
 
 ## License
@@ -114,6 +115,7 @@ MIT. Contributions are welcome.
 - **التراجع**: يمكن التراجع عن الحذف خلال ثوانٍ.
 - **الميزانية الشهرية**: حدّد سقفاً للمصاريف بالدولار أو الليرة، ويصلك تنبيه عند 80% وعند تجاوزه.
 - **صندوق الطوارئ**: كم شهراً من مصاريفك تكفيها نقودك، مقابل هدف 3 أو 6 أو 12 شهراً، وكم ينقصك للوصول إليه. المصاريف هي متوسط آخر أشهرك الكاملة، أو مبلغ شهري تحدده أنت.
+- **سجل السعر** في صفحة كل أصل: يُحفظ سعر واحد كل يوم (الذهب حسب العيار، سعر الدولار، العملات الرقمية، الأسهم، والأسعار التي تحددها أنت)، ويُرسم لآخر أسبوع أو شهر أو 3 أشهر أو سنة أو كله، مع متوسط تكلفتك كخط متقطع. الأيام التي كان فيها التطبيق مغلقاً أو دون إنترنت تُترك فارغة ولا تُخمَّن.
 - **سجل الإشعارات**: تُحفظ كل التنبيهات وتحذيرات الميزانية مع عدّاد لغير المقروء.
 - **الدخل والمصاريف**: سجّل الراتب والإيجار ومصروف البيت والفواتير وفئاتك الخاصة، واعرف كم دخل وكم صرفت وكم وفّرت كل شهر بالدولار والليرة حسب سعر كل يوم، مع رسم لآخر 12 شهراً وتوزيع حسب الفئة.
 - **عربي وإنكليزي**، من اليمين لليسار، وضع داكن وفاتح، وزر لإخفاء الأرقام.

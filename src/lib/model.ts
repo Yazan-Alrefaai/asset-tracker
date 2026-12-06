@@ -80,6 +80,15 @@ export interface Quote {
   extra: Record<string, unknown> | null;
 }
 
+/** The price of ONE unit of an asset on a day (the last one saved that day), in USD and SYP. */
+export interface AssetPrice {
+  assetId: number;
+  date: string;
+  /** null when that day's price could not be put in dollars */
+  usd: number | null;
+  syp: number | null;
+}
+
 export interface Snapshot {
   date: string;
   portfolioId: number;

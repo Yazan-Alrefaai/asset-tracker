@@ -61,6 +61,32 @@ export function fmtMoney(v: number | null | undefined, currency: string, lang: L
   return sym ? `${sign}${sym}${digits}` : `${sign}${currency} ${digits}`;
 }
 
+/**
+ * Y axis for prices between `lo` and `hi`: about 5 evenly spaced round ticks (101, 101.5, 102 or
+ * 15,500, 15,750, 16,000), and labels with exactly the decimals the step needs, so neighbouring
+ * ticks never read the same. From 100,000 up the labels are shortened (9.25M).
+ */
+export function priceAxis(lo: number, hi: number, lang: Language): { ticks: number[]; format: (v: number) => string } {
+  const span = hi - lo || Math.abs(hi) * 0.02 || 1;
+  const raw = span / 4;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const norm = raw / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+  const first = Math.floor(lo / step + 1e-9) * step;
+  const last = Math.ceil(hi / step - 1e-9) * step;
+  const ticks: number[] = [];
+  for (let i = 0; first + i * step <= last + step / 2 && i < 50; i++) ticks.push(Number((first + i * step).toPrecision(12)));
+  if (ticks.length < 2) ticks.push(Number((first + step).toPrecision(12)));
+  const top = Math.max(Math.abs(ticks[0]), Math.abs(ticks[ticks.length - 1]));
+  const big = top >= 100_000;
+  const scale = big ? 10 ** (3 * Math.floor(Math.log10(top) / 3)) : 1;
+  // Decimals of the step itself (0.25 → 2, 2.5 → 1, 50 → 0), in the shortened unit when there is one.
+  const scaled = Number((step / scale).toPrecision(6));
+  const decimals = Math.min(6, (String(scaled).split('.')[1] ?? '').length);
+  const f = nf(lang, { notation: big ? 'compact' : 'standard', minimumFractionDigits: 0, maximumFractionDigits: decimals });
+  return { ticks, format: (v) => f.format(v) };
+}
+
 export function fmtNum(v: number | null | undefined, lang: Language, maxDecimals = 2, minDecimals = 0): string {
   if (v == null || !Number.isFinite(v)) return DASH;
   const s = nf(lang, { minimumFractionDigits: minDecimals, maximumFractionDigits: maxDecimals }).format(v);

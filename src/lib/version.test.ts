@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { APP_USER_AGENT } from './hosts';
 import { APP_VERSION } from './version';
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
@@ -41,5 +42,9 @@ describe('app version', () => {
     expect(cargoTomlVersion(toCrlf(toml))).toBe(cargoTomlVersion(toml));
     expect(cargoLockVersion(toCrlf(lockFile))).toBe(cargoLockVersion(lockFile));
     expect(cargoLockVersion(toCrlf(lockFile))).toBe(APP_VERSION);
+  });
+
+  it('is the one price sources see', () => {
+    expect(APP_USER_AGENT).toBe(`AssetTracker/${APP_VERSION} (personal portfolio app)`);
   });
 });

@@ -632,6 +632,17 @@ export const en = {
     formHint:
       'The average uses the last full months that have expenses (up to 6). Enter your own amount if you do not record everything, or to count only what you must pay.',
   },
+  priceHistory: {
+    title: 'Price history',
+    dollarRate: 'Dollar rate',
+    dollarRateSub: 'Syrian pounds for 1 US dollar',
+    since: (date: string, n: number) => `Saved since ${date} · ${n === 1 ? '1 day' : `${n} days`}`,
+    first: (date: string) => `First price saved on ${date}. The line starts on the second day.`,
+    empty: 'A price is saved once a day while the app is open. The line starts on the second day.',
+    avgCost: 'Your average cost',
+    avgRate: 'Your average rate',
+    note: 'Days when the app was closed or could not update prices are left out, not guessed.',
+  },
   widgets: {
     title: 'Widgets',
     hint: 'Small windows that stay on your desktop and update live.',

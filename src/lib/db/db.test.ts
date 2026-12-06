@@ -1,7 +1,7 @@
 import initSqlJs from 'sql.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { cashflowsCsv, makeBackup, parseBackup, restoreBackup, transactionsCsv } from '../backup';
-import type { NewCashFlow } from '../model';
+import type { NewAsset, NewCashFlow } from '../model';
 import { DEFAULT_SETTINGS } from '../settings';
 import { MIGRATIONS, migrate } from './migrations';
 import * as repo from './repo';
@@ -485,12 +485,128 @@ describe('database', () => {
     await restoreBackup(db, parseBackup(text));
     expect((await repo.loadAll(db)).cashflows).toEqual([{ ...good, recurringId: null }]);
   });
+
+  it('upgrades a version-6 database to price history', async () => {
+    const SQL = await initSqlJs();
+    const raw = new SQL.Database();
+    raw.run('PRAGMA foreign_keys = ON');
+    const old = createSqlJsDb(raw);
+    await old.batch([...MIGRATIONS.slice(0, 6).flat().map((sql) => ({ sql })), { sql: 'PRAGMA user_version = 6' }]);
+    await old.execute(`INSERT INTO assets (portfolio_id, type, name, symbol) VALUES (1, 'cash', 'Dollars', 'USD')`);
+    await migrate(old);
+    const all = await repo.loadAll(old);
+    expect(all.assets).toHaveLength(1);
+    expect(all.assetPrices).toEqual([]);
+  });
+
+  it('keeps one price per asset per day, and deleting an asset removes its prices', async () => {
+    const gold = await repo.insertAsset(db, {
+      portfolioId: 1, type: 'gold', name: 'Gold', symbol: 'XAU', unit: 'g', unitGrams: 1, purity: 0.875, form: '',
+      priceCurrency: null, manualPrice: null, useManualPrice: false, location: '', notes: '', archived: false,
+    });
+    const btc = await repo.insertAsset(db, {
+      portfolioId: 1, type: 'crypto', name: 'Bitcoin', symbol: 'bitcoin', unit: 'unit', unitGrams: null, purity: null, form: '',
+      priceCurrency: null, manualPrice: null, useManualPrice: false, location: '', notes: '', archived: false,
+    });
+    await repo.upsertAssetPrices(db, [
+      { assetId: gold, date: '2026-12-06', usd: 100, syp: 15_300 },
+      { assetId: gold, date: '2026-12-05', usd: 99, syp: 15_000 },
+      { assetId: btc, date: '2026-12-06', usd: 60_000, syp: null },
+    ]);
+    // Later the same day: the newer price replaces the earlier one.
+    await repo.upsertAssetPrices(db, [{ assetId: gold, date: '2026-12-06', usd: 101, syp: 15_400 }]);
+    expect((await repo.loadAll(db)).assetPrices).toEqual([
+      { assetId: gold, date: '2026-12-05', usd: 99, syp: 15_000 },
+      { assetId: gold, date: '2026-12-06', usd: 101, syp: 15_400 },
+      { assetId: btc, date: '2026-12-06', usd: 60_000, syp: null },
+    ]);
+    // A day with no price at all is refused, and so is a price for an asset that does not exist.
+    await expect(repo.upsertAssetPrices(db, [{ assetId: gold, date: '2026-12-07', usd: null, syp: null }])).rejects.toThrow();
+    await expect(repo.upsertAssetPrices(db, [{ assetId: 999, date: '2026-12-07', usd: 1, syp: 1 }])).rejects.toThrow();
+
+    await repo.deleteAsset(db, gold);
+    expect((await repo.loadAll(db)).assetPrices).toEqual([{ assetId: btc, date: '2026-12-06', usd: 60_000, syp: null }]);
+  });
+
+  it('keeps price history through a rename, and clears it when the asset becomes something else', async () => {
+    const gold: NewAsset = {
+      portfolioId: 1, type: 'gold', name: 'Gold', symbol: 'XAU', unit: 'g', unitGrams: 1, purity: 0.875, form: '',
+      priceCurrency: null, manualPrice: null, useManualPrice: false, location: '', notes: '', archived: false,
+    };
+    const id = await repo.insertAsset(db, gold);
+    const history = [{ assetId: id, date: '2026-12-05', usd: 100, syp: 15_300 }];
+    const prices = async () => (await repo.loadAll(db)).assetPrices;
+    await repo.upsertAssetPrices(db, history);
+
+    // A new name, note, place, own price or portfolio: the same thing, so the history stays.
+    await repo.updateAsset(db, id, { ...gold, name: 'Wedding set', notes: 'ring', location: 'home', portfolioId: 2 });
+    await repo.updateAsset(db, id, { ...gold, useManualPrice: true, manualPrice: 16_000, priceCurrency: 'SYP' });
+    expect(await prices()).toEqual(history);
+
+    // 21K corrected to 18K: the old prices were for 21K.
+    await repo.updateAsset(db, id, { ...gold, purity: 0.75 });
+    expect(await prices()).toEqual([]);
+    expect((await repo.loadAll(db)).assets[0].purity).toBe(0.75);
+
+    // Another weight per piece, too.
+    await repo.upsertAssetPrices(db, history);
+    await repo.updateAsset(db, id, { ...gold, purity: 0.75, unit: 'piece', unitGrams: 8 });
+    expect(await prices()).toEqual([]);
+
+    const coin: NewAsset = { ...gold, type: 'crypto', symbol: 'bitcoin', unit: 'unit', unitGrams: null, purity: null };
+    const btc = await repo.insertAsset(db, coin);
+    await repo.upsertAssetPrices(db, [{ assetId: btc, date: '2026-12-05', usd: 60_000, syp: null }]);
+    await repo.updateAsset(db, btc, { ...coin, symbol: 'polygon-ecosystem-token' });
+    expect(await prices()).toEqual([]);
+  });
+
+  it('round-trips price history through a backup, and imports older backups without it', async () => {
+    const id = await repo.insertAsset(db, {
+      portfolioId: 1, type: 'crypto', name: 'Bitcoin', symbol: 'bitcoin', unit: 'unit', unitGrams: null, purity: null, form: '',
+      priceCurrency: null, manualPrice: null, useManualPrice: false, location: '', notes: '', archived: false,
+    });
+    await repo.upsertAssetPrices(db, [
+      { assetId: id, date: '2026-12-05', usd: 59_000, syp: 9_000_000 },
+      { assetId: id, date: '2026-12-06', usd: 60_000, syp: null },
+    ]);
+    const all = await repo.loadAll(db);
+    const backup = makeBackup({ ...all, txs: all.txs, settings: DEFAULT_SETTINGS });
+    expect(backup.format).toBe(5);
+    const other = await freshDb();
+    await migrate(other);
+    await restoreBackup(other, parseBackup(JSON.stringify(backup)));
+    expect((await repo.loadAll(other)).assetPrices).toEqual(all.assetPrices);
+
+    // Broken rows are skipped instead of failing the whole import.
+    const broken = {
+      ...backup,
+      assetPrices: [
+        ...backup.assetPrices,
+        { assetId: 999, date: '2026-12-06', usd: 1, syp: 1 }, // no such asset
+        { assetId: id, date: 'yesterday', usd: 1, syp: 1 },
+        { assetId: id, date: '2026-12-07', usd: null, syp: 'x' },
+        null,
+      ],
+    };
+    await restoreBackup(other, parseBackup(JSON.stringify(broken)));
+    expect((await repo.loadAll(other)).assetPrices).toEqual(all.assetPrices);
+
+    // A backup from before price history clears the old prices and imports the rest.
+    const v4 = { ...backup, format: 4 } as Partial<typeof backup>;
+    delete v4.assetPrices;
+    expect(parseBackup(JSON.stringify(v4)).assetPrices).toEqual([]);
+    await restoreBackup(other, parseBackup(JSON.stringify(v4)));
+    const restored = await repo.loadAll(other);
+    expect(restored.assets).toHaveLength(1);
+    expect(restored.assetPrices).toEqual([]);
+  });
 });
 
 describe('safety copy before an upgrade', () => {
   it('is made only when an existing database is behind', async () => {
     const { upgradeBackupStamp } = await import('./migrations');
     expect(upgradeBackupStamp(4, 6, '2026-12-02')).toBe('2026-12-02-before-v6');
+    expect(upgradeBackupStamp(6, MIGRATIONS.length, '2026-12-06')).toBe('2026-12-06-before-v7');
     expect(upgradeBackupStamp(0, 6, '2026-12-02')).toBeNull(); // new install: nothing to save
     expect(upgradeBackupStamp(6, 6, '2026-12-02')).toBeNull(); // already up to date
     // The name passes the desktop app's backup-name check: letters, digits, "-" and "_" only.

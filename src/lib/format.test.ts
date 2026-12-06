@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { karatLabel } from './catalog';
-import { fmtMoney, fmtMonth, parseNum, toInput } from './format';
+import { fmtMoney, fmtMonth, parseNum, priceAxis, toInput } from './format';
 
 describe('parseNum', () => {
   it('reads normal and grouped numbers', () => {
@@ -64,5 +64,39 @@ describe('Syrian pound amounts', () => {
     expect(fmtMoney(0, 'SYP', 'en')).toBe('SYP 0');
     expect(fmtMoney(152.5, 'SYP', 'en')).toBe('SYP 152.50');
     expect(fmtMoney(15_550, 'SYP', 'en')).toBe('SYP 15,550');
+  });
+});
+
+describe('price axis', () => {
+  const axis = (lo: number, hi: number, lang: 'en' | 'ar' = 'en') => {
+    const a = priceAxis(lo, hi, lang);
+    return a.ticks.map(a.format);
+  };
+
+  it('uses round, evenly spaced ticks that never read the same', () => {
+    expect(axis(100.4, 103.1)).toEqual(['100', '101', '102', '103', '104']);
+    expect(axis(153, 154.8)).toEqual(['153', '153.5', '154', '154.5', '155']);
+    expect(axis(101.3, 102.1)).toEqual(['101.2', '101.4', '101.6', '101.8', '102', '102.2']);
+    expect(axis(153.02, 153.6)).toEqual(['153', '153.2', '153.4', '153.6']);
+  });
+
+  it('drops decimals on wide ranges and shortens big numbers', () => {
+    expect(axis(60_100, 61_900)).toEqual(['60,000', '60,500', '61,000', '61,500', '62,000']);
+    expect(axis(15_550, 16_016)).toEqual(['15,400', '15,600', '15,800', '16,000', '16,200']);
+    expect(axis(9_210_000, 9_480_000)).toEqual(['9.2M', '9.3M', '9.4M', '9.5M']);
+    expect(axis(9_210_000, 9_380_000)).toEqual(['9.2M', '9.25M', '9.3M', '9.35M', '9.4M']);
+    expect(axis(0.0681, 0.0719)).toEqual(['0.068', '0.069', '0.07', '0.071', '0.072']);
+  });
+
+  it('copes with a flat line', () => {
+    const a = priceAxis(153, 153, 'en');
+    expect(a.ticks.length).toBeGreaterThanOrEqual(2);
+    expect(a.ticks[0]).toBeLessThanOrEqual(153);
+    expect(a.ticks.at(-1)).toBeGreaterThanOrEqual(153);
+    expect(new Set(a.ticks.map(a.format)).size).toBe(a.ticks.length);
+  });
+
+  it('uses Latin digits in Arabic, like the rest of the app', () => {
+    expect(axis(9_210_000, 9_380_000, 'ar')[1]).toMatch(/^9[.,٫]25/);
   });
 });

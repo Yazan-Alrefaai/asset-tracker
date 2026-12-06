@@ -146,6 +146,17 @@ export const MIGRATIONS: string[][] = [
     )`,
     `ALTER TABLE cashflows ADD COLUMN recurring_id INTEGER`,
   ],
+  // v7 (app 0.4): price history, one price per asset per day (the last one saved that day)
+  [
+    `CREATE TABLE asset_prices (
+      asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+      date TEXT NOT NULL,
+      usd REAL,
+      syp REAL,
+      PRIMARY KEY (asset_id, date),
+      CHECK (usd IS NOT NULL OR syp IS NOT NULL)
+    )`,
+  ],
 ];
 
 /** Current schema version of a database (0 for a new, empty one). */

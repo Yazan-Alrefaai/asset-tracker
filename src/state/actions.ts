@@ -7,6 +7,7 @@ import { MIGRATIONS, migrate, schemaVersion, upgradeBackupStamp } from '../lib/d
 import * as repo from '../lib/db/repo';
 import type { NewAsset, NewCashFlow, NewTx, Portfolio, Snapshot } from '../lib/model';
 import { isTauri } from '../lib/platform';
+import { todaysPrices } from '../lib/priceHistory';
 import { parseSettings, writeUiCache, type Settings } from '../lib/settings';
 import { scheduleAlertCheck } from './alerts';
 import { checkBudget } from './budget';
@@ -41,6 +42,7 @@ async function loadEverything(): Promise<repo.AllData> {
     assets: all.assets,
     txs: all.txs,
     snapshots: all.snapshots,
+    assetPrices: all.assetPrices,
     alerts: all.alerts,
     cashflows: all.cashflows,
     notices: all.notices,
@@ -146,6 +148,7 @@ export async function reloadData(): Promise<void> {
     assets: all.assets,
     txs: all.txs,
     snapshots: all.snapshots,
+    assetPrices: all.assetPrices,
     alerts: all.alerts,
     cashflows: all.cashflows,
     notices: all.notices,
@@ -329,14 +332,34 @@ export async function recordSnapshots(): Promise<void> {
       realizedSyp: s.realizedSyp,
     });
   }
-  if (!snaps.length) return;
+  if (snaps.length) {
+    try {
+      await repo.upsertSnapshots(await getDb(), snaps);
+      useStore.setState((s) => ({
+        snapshots: [
+          ...s.snapshots.filter((x) => !(x.date === date && snaps.some((n) => n.portfolioId === x.portfolioId))),
+          ...snaps,
+        ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
+      }));
+    } catch {
+      /* history is best-effort */
+    }
+  }
+  await recordPrices(date);
+}
+
+/** Saves today's price of each asset whose price was updated today (the last one of the day wins). */
+async function recordPrices(date: string): Promise<void> {
+  const st = useStore.getState();
+  const prices = todaysPrices(st.assets, st.quotes, buildMarket(st.quotes, st.settings), date);
+  if (!prices.length) return;
   try {
-    await repo.upsertSnapshots(await getDb(), snaps);
+    await repo.upsertAssetPrices(await getDb(), prices);
+    const saved = new Set(prices.map((p) => p.assetId));
     useStore.setState((s) => ({
-      snapshots: [
-        ...s.snapshots.filter((x) => !(x.date === date && snaps.some((n) => n.portfolioId === x.portfolioId))),
-        ...snaps,
-      ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
+      assetPrices: [...s.assetPrices.filter((x) => !(x.date === date && saved.has(x.assetId))), ...prices].sort((a, b) =>
+        a.assetId !== b.assetId ? a.assetId - b.assetId : a.date < b.date ? -1 : a.date > b.date ? 1 : 0,
+      ),
     }));
   } catch {
     /* history is best-effort */

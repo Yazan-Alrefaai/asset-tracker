@@ -1,15 +1,16 @@
 import type { Db, Statement } from './db/types';
-import { snapshotUpsert } from './db/repo';
+import { assetPriceUpsert, snapshotUpsert } from './db/repo';
 import { flowSyp, flowUsd } from './cashflow';
-import type { Alert, Asset, CashFlow, Portfolio, Recurring, Snapshot, Tx } from './model';
+import type { Alert, Asset, AssetPrice, CashFlow, Portfolio, Recurring, Snapshot, Tx } from './model';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 
 export const BACKUP_APP = 'asset-tracker';
 /**
  * 1 = v0.1 (no alerts), 2 = v0.2 (adds alerts), 3 = v0.3 (adds income & expenses),
- * 4 = v0.4 (adds repeating income & expenses). Older files can always be imported.
+ * 4 = v0.4 (adds repeating income & expenses), 5 = v0.4 (adds price history).
+ * Older files can always be imported.
  */
-export const BACKUP_FORMAT = 4;
+export const BACKUP_FORMAT = 5;
 
 export interface BackupFile {
   app: typeof BACKUP_APP;
@@ -19,6 +20,7 @@ export interface BackupFile {
   assets: Asset[];
   transactions: Tx[];
   snapshots: Snapshot[];
+  assetPrices: AssetPrice[];
   alerts: Alert[];
   cashflows: CashFlow[];
   recurring: Recurring[];
@@ -30,6 +32,7 @@ export function makeBackup(data: {
   assets: Asset[];
   txs: Tx[];
   snapshots: Snapshot[];
+  assetPrices?: AssetPrice[];
   alerts: Alert[];
   cashflows?: CashFlow[];
   recurring?: Recurring[];
@@ -43,6 +46,7 @@ export function makeBackup(data: {
     assets: data.assets,
     transactions: data.txs,
     snapshots: data.snapshots,
+    assetPrices: data.assetPrices ?? [],
     alerts: data.alerts,
     cashflows: data.cashflows ?? [],
     recurring: data.recurring ?? [],
@@ -77,6 +81,7 @@ export function parseBackup(text: string): BackupFile {
     assets: b.assets,
     transactions: b.transactions,
     snapshots: Array.isArray(b.snapshots) ? b.snapshots : [],
+    assetPrices: Array.isArray(b.assetPrices) ? b.assetPrices : [],
     alerts: Array.isArray(b.alerts) ? b.alerts : [],
     cashflows: Array.isArray(b.cashflows) ? b.cashflows : [],
     recurring: Array.isArray(b.recurring) ? b.recurring : [],
@@ -88,6 +93,7 @@ export function parseBackup(text: string): BackupFile {
 export async function restoreBackup(db: Db, b: BackupFile): Promise<void> {
   const st: Statement[] = [
     { sql: 'DELETE FROM transactions' },
+    { sql: 'DELETE FROM asset_prices' },
     { sql: 'DELETE FROM assets' },
     { sql: 'DELETE FROM snapshots' },
     { sql: 'DELETE FROM cashflows' },
@@ -212,6 +218,15 @@ export async function restoreBackup(db: Db, b: BackupFile): Promise<void> {
     });
   }
   for (const s of b.snapshots) st.push(snapshotUpsert(s));
+  const assetIds = new Set(b.assets.map((a) => a.id));
+  for (const p of b.assetPrices) {
+    // Skip broken rows instead of failing the whole import.
+    if (!p || !assetIds.has(p.assetId) || !/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) continue;
+    const usd = typeof p.usd === 'number' && Number.isFinite(p.usd) ? p.usd : null;
+    const syp = typeof p.syp === 'number' && Number.isFinite(p.syp) ? p.syp : null;
+    if (usd == null && syp == null) continue;
+    st.push(assetPriceUpsert({ assetId: p.assetId, date: p.date, usd, syp }));
+  }
   for (const [key, value] of Object.entries(b.settings)) {
     if (key in DEFAULT_SETTINGS && key !== 'lastBackupDate') {
       st.push({
