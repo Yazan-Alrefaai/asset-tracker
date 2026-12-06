@@ -1,5 +1,15 @@
 import type { Messages } from './en';
 
+/** "يوم واحد", "يومان", "5 أيام", "12 يوماً", "100 يوم" */
+function arDays(n: number): string {
+  if (n === 1) return 'يوم واحد';
+  if (n === 2) return 'يومان';
+  const r = n % 100;
+  if (r >= 3 && r <= 10) return `${n} أيام`;
+  if (r >= 11) return `${n} يوماً`;
+  return `${n} يوم`;
+}
+
 export const ar: Messages = {
   appName: 'متتبع الأصول',
   nav: {
@@ -638,6 +648,17 @@ export const ar: Messages = {
     currency: 'العملة',
     formHint:
       'يُحسب المتوسط من آخر الأشهر الكاملة التي فيها مصاريف (حتى 6 أشهر). أدخل مبلغك إن كنت لا تسجّل كل شيء، أو لتحتسب الضروري فقط.',
+  },
+  priceHistory: {
+    title: 'سجل السعر',
+    dollarRate: 'سعر الدولار',
+    dollarRateSub: 'ليرة سورية مقابل دولار واحد',
+    since: (date: string, n: number) => `محفوظ منذ ${date} · ${arDays(n)}`,
+    first: (date: string) => `حُفظ أول سعر في ${date}. يبدأ الخط من اليوم الثاني.`,
+    empty: 'يُحفظ السعر مرة في كل يوم يكون فيه التطبيق مفتوحاً. يبدأ الخط من اليوم الثاني.',
+    avgCost: 'متوسط تكلفتك',
+    avgRate: 'متوسط سعرك',
+    note: 'الأيام التي كان فيها التطبيق مغلقاً أو لم تتحدث فيها الأسعار تُترك فارغة ولا تُخمَّن.',
   },
   widgets: {
     title: 'النوافذ الصغيرة',

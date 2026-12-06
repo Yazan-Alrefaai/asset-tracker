@@ -1,5 +1,6 @@
 import type { Db, SqlValue, Statement } from './types';
 import type {
+  AssetPrice,
   Alert,
   AlertCondition,
   Asset,
@@ -106,6 +107,10 @@ export function toSnapshot(r: Row): Snapshot {
   };
 }
 
+export function toAssetPrice(r: Row): AssetPrice {
+  return { assetId: num(r.asset_id), date: str(r.date), usd: numOrNull(r.usd), syp: numOrNull(r.syp) };
+}
+
 export function toAlert(r: Row): Alert {
   return {
     id: num(r.id),
@@ -186,6 +191,7 @@ export interface AllData {
   quotes: Quote[];
   settingsRows: { key: string; value: string }[];
   snapshots: Snapshot[];
+  assetPrices: AssetPrice[];
   alerts: Alert[];
   cashflows: CashFlow[];
   notices: Notice[];
@@ -199,6 +205,7 @@ export async function loadAll(db: Db): Promise<AllData> {
   const quotes = await db.select('SELECT * FROM quotes');
   const settingsRows = await db.select<{ key: string; value: string }>('SELECT key, value FROM settings');
   const snapshots = await db.select('SELECT * FROM snapshots ORDER BY date');
+  const assetPrices = await db.select('SELECT * FROM asset_prices ORDER BY asset_id, date');
   const alerts = await db.select('SELECT * FROM alerts ORDER BY id');
   const cashflows = await db.select('SELECT * FROM cashflows ORDER BY date, id');
   const notices = await loadNoticeRows(db);
@@ -210,6 +217,7 @@ export async function loadAll(db: Db): Promise<AllData> {
     quotes: quotes.map(toQuote),
     settingsRows,
     snapshots: snapshots.map(toSnapshot),
+    assetPrices: assetPrices.map(toAssetPrice),
     alerts: alerts.map(toAlert),
     cashflows: cashflows.map(toCashFlow),
     notices,
@@ -297,6 +305,7 @@ export async function updatePortfolio(db: Db, p: Portfolio): Promise<void> {
 export async function deletePortfolio(db: Db, id: number): Promise<void> {
   await db.batch([
     { sql: 'DELETE FROM transactions WHERE asset_id IN (SELECT id FROM assets WHERE portfolio_id = ?)', params: [id] },
+    { sql: 'DELETE FROM asset_prices WHERE asset_id IN (SELECT id FROM assets WHERE portfolio_id = ?)', params: [id] },
     { sql: 'DELETE FROM assets WHERE portfolio_id = ?', params: [id] },
     { sql: 'DELETE FROM snapshots WHERE portfolio_id = ?', params: [id] },
     { sql: 'DELETE FROM cashflows WHERE portfolio_id = ?', params: [id] },
@@ -351,16 +360,26 @@ export async function insertAsset(db: Db, a: NewAsset): Promise<number> {
   return r.lastInsertId;
 }
 
+/**
+ * Saves an edited asset. When the edit changes what one unit is (another coin, karat or weight), the
+ * saved price history priced something else, so it is cleared: kept, it would draw a jump that never
+ * happened. A new name, note or own price keeps it.
+ */
 export async function updateAsset(db: Db, id: number, a: NewAsset): Promise<void> {
-  await db.execute(`UPDATE assets SET ${ASSET_COLS.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [
-    ...assetValues(a),
-    id,
+  await db.batch([
+    {
+      sql: `DELETE FROM asset_prices WHERE asset_id = ? AND EXISTS (
+              SELECT 1 FROM assets WHERE id = ? AND (type IS NOT ? OR symbol IS NOT ? OR unit IS NOT ? OR unit_grams IS NOT ? OR purity IS NOT ?))`,
+      params: [id, id, a.type, a.symbol, a.unit, a.unitGrams, a.purity],
+    },
+    { sql: `UPDATE assets SET ${ASSET_COLS.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, params: [...assetValues(a), id] },
   ]);
 }
 
 export async function deleteAsset(db: Db, id: number): Promise<void> {
   await db.batch([
     { sql: 'DELETE FROM transactions WHERE asset_id = ?', params: [id] },
+    { sql: 'DELETE FROM asset_prices WHERE asset_id = ?', params: [id] },
     { sql: 'DELETE FROM assets WHERE id = ?', params: [id] },
   ]);
 }
@@ -556,4 +575,16 @@ export function snapshotUpsert(s: Snapshot): Statement {
 
 export async function upsertSnapshots(db: Db, snaps: Snapshot[]): Promise<void> {
   if (snaps.length) await db.batch(snaps.map(snapshotUpsert));
+}
+
+export function assetPriceUpsert(p: AssetPrice): Statement {
+  return {
+    sql: `INSERT INTO asset_prices (asset_id, date, usd, syp) VALUES (?, ?, ?, ?)
+          ON CONFLICT(asset_id, date) DO UPDATE SET usd = excluded.usd, syp = excluded.syp`,
+    params: [p.assetId, p.date, p.usd, p.syp],
+  };
+}
+
+export async function upsertAssetPrices(db: Db, prices: AssetPrice[]): Promise<void> {
+  if (prices.length) await db.batch(prices.map(assetPriceUpsert));
 }

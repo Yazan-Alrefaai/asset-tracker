@@ -6,11 +6,13 @@ import { AssetForm } from '../components/AssetForm';
 import { AssetIcon } from '../components/AssetIcon';
 import { assetDetails, unitLabel } from '../components/assetText';
 import { PrivacyToggle } from '../components/Layout';
+import { PriceHistoryCard } from '../components/PriceHistory';
 import { Dual, Pnl, useFmt } from '../components/Money';
 import { TxForm } from '../components/TxForm';
 import { Badge, Button, Card, ConfirmModal, EmptyState, IconButton, cx } from '../components/ui';
 import { useT } from '../i18n';
 import { karatLabel } from '../lib/catalog';
+import { priceQuoteKey } from '../lib/priceHistory';
 import { computeHolding, sortTxs, txOutcomes, vsAverageCost } from '../lib/calc/portfolio';
 import type { Tx, TxKind } from '../lib/model';
 import { removeAsset, removeTx } from '../state/actions';
@@ -74,20 +76,7 @@ export function AssetPage({ id, action }: { id: number; action?: 'buy' }) {
         : '—';
 
   const karat = karatLabel(asset.purity);
-  const quoteKey =
-    asset.type === 'crypto'
-      ? `crypto:${asset.symbol}`
-      : asset.type === 'stock'
-        ? `stock:${asset.symbol.toUpperCase()}`
-        : asset.type === 'gold'
-          ? h.unit.basis === 'local'
-            ? `sygold:${karat && quotes[`sygold:${karat}`] ? karat : '24K'}`
-            : 'metal:XAU'
-          : asset.type === 'silver'
-            ? 'metal:XAG'
-            : asset.type === 'cash'
-              ? 'syp:USD'
-              : '';
+  const quoteKey = priceQuoteKey(asset, m);
   const q = quoteKey ? quotes[quoteKey] : undefined;
   const sorted = sortTxs(txs).reverse();
   /** What a price alert for this asset should watch (manual assets have no live price). */
@@ -198,6 +187,8 @@ export function AssetPage({ id, action }: { id: number; action?: 'buy' }) {
           </span>
         )}
       </div>
+
+      <PriceHistoryCard asset={asset} holding={h} unit={unit} />
 
       <Card title={t.asset.transactions} className="mt-5" bodyClassName="p-0 pt-3">
         {sorted.length === 0 ? (

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Alert, Asset, CashFlow, Notice, Portfolio, Quote, Recurring, Snapshot, Tx } from '../lib/model';
+import type { Alert, Asset, AssetPrice, CashFlow, Notice, Portfolio, Quote, Recurring, Snapshot, Tx } from '../lib/model';
 import type { SpCity } from '../lib/prices/sptoday';
 import { DEFAULT_SETTINGS, initialLanguage, readUiCache, type Settings } from '../lib/settings';
 
@@ -32,6 +32,8 @@ export interface AppState {
   assets: Asset[];
   txs: Tx[];
   snapshots: Snapshot[];
+  /** Price history: one price per asset per day, oldest first for each asset. */
+  assetPrices: AssetPrice[];
   alerts: Alert[];
   cashflows: CashFlow[];
   /** Notification history, newest first. */
@@ -60,6 +62,7 @@ export const useStore = create<AppState>(() => ({
   assets: [],
   txs: [],
   snapshots: [],
+  assetPrices: [],
   alerts: [],
   cashflows: [],
   notices: [],

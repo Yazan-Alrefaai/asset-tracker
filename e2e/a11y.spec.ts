@@ -172,3 +172,24 @@ for (const lang of ['en', 'ar'] as const) {
     });
   }
 }
+
+for (const lang of ['en', 'ar'] as const) {
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`the price history chart passes accessibility checks (${lang}, ${scheme})`, async ({ page }) => {
+      await page.clock.install({ time: new Date('2026-12-05T09:00:00+03:00') });
+      await page.emulateMedia({ colorScheme: scheme });
+      await openApp(page);
+      await setLanguage(page, lang);
+      await addGold(page, lang);
+      const card = page.locator('section', { has: page.getByRole('heading', { name: lang === 'en' ? 'Price history' : 'سجل السعر' }) });
+      await expect(card).toBeVisible();
+      await page.clock.fastForward('00:00:05'); // first day saved
+      await page.clock.fastForward('24:00:00'); // next day: prices update, then the second day is saved
+      await expect(async () => {
+        await page.clock.fastForward('00:00:05');
+        await expect(card.locator('svg.recharts-surface')).toBeVisible({ timeout: 500 });
+      }).toPass();
+      await expectNoViolations(page, `price history chart (${lang}, ${scheme})`);
+    });
+  }
+}
