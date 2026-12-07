@@ -24,6 +24,15 @@ tauri-plugin-opener = "2.7.3"
 rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-single-instance = "2.5.5"
+# App lock: the PIN is kept only as an Argon2id hash.
+argon2 = { version = "0.5", features = ["std"] }
+
+# Touch ID (macOS). Same objc2 versions Tauri already uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError"] }
 
 # Smaller debug builds (saves several GB of disk): no debug info for dependencies.
 [profile.dev.package."*"]

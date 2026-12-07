@@ -193,3 +193,39 @@ for (const lang of ['en', 'ar'] as const) {
     });
   }
 }
+
+const LOCK_TEXT = {
+  en: { section: 'App lock', turnOn: 'Turn on app lock', pin: 'PIN', locked: 'Asset Tracker is locked', forgot: 'Forgot your PIN?' },
+  ar: { section: 'قفل التطبيق', turnOn: 'تفعيل قفل التطبيق', pin: 'الرمز السري', locked: 'متتبع الأصول مقفل', forgot: 'نسيت الرمز؟' },
+};
+
+for (const lang of ['en', 'ar'] as const) {
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`the app lock passes accessibility checks (${lang}, ${scheme})`, async ({ page }) => {
+      const T = LOCK_TEXT[lang];
+      await page.emulateMedia({ colorScheme: scheme });
+      await openApp(page);
+      await setLanguage(page, lang);
+      await page.goto('/#/settings');
+      const card = page.locator('section', { has: page.getByRole('heading', { name: T.section }) });
+      await card.getByRole('button', { name: T.turnOn }).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible();
+      await expectNoViolations(page, `turn on app lock form (${lang}, ${scheme})`);
+      const boxes = dialog.locator('input[type=password]');
+      await boxes.nth(0).fill('2580');
+      await boxes.nth(1).fill('2580');
+      await boxes.nth(1).press('Enter');
+      await expect(dialog).toBeHidden();
+      await expectNoViolations(page, `app lock settings, on (${lang}, ${scheme})`);
+
+      await page.reload();
+      await expect(page.getByRole('heading', { name: T.locked })).toBeVisible();
+      await page.getByRole('button', { name: T.forgot }).click();
+      await page.getByLabel(T.pin, { exact: true }).fill('1');
+      await page.getByLabel(T.pin, { exact: true }).press('Enter');
+      await expect(page.getByRole('alert')).not.toBeEmpty();
+      await expectNoViolations(page, `lock screen (${lang}, ${scheme})`);
+    });
+  }
+}

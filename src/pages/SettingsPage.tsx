@@ -1,6 +1,7 @@
 import { DatabaseBackup, Download, FileSpreadsheet, FolderOpen, PictureInPicture2, Upload } from 'lucide-react';
 import { openWidget } from '../state/widgets';
 import { useEffect, useState } from 'react';
+import { AppLockCard } from '../components/AppLockCard';
 import { PageHeader } from '../components/Layout';
 import { useFmt } from '../components/Money';
 import { Button, Card, Checkbox, ConfirmModal, Segmented } from '../components/ui';
@@ -185,6 +186,8 @@ export function SettingsPage() {
             </div>
           </div>
         </Card>
+
+        <AppLockCard />
 
         <Card title={t.widgets.title} subtitle={t.widgets.hint}>
           <div className="flex flex-wrap gap-2">

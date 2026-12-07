@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { LockStatus } from '../lib/lock';
 import type { Alert, Asset, AssetPrice, CashFlow, Notice, Portfolio, Quote, Recurring, Snapshot, Tx } from '../lib/model';
 import type { SpCity } from '../lib/prices/sptoday';
 import { DEFAULT_SETTINGS, initialLanguage, readUiCache, type Settings } from '../lib/settings';
@@ -43,6 +44,8 @@ export interface AppState {
   status: Record<PriceGroup, GroupStatus>;
   spCities: SpCity[];
   privacy: boolean;
+  /** App lock; null until known (treated as locked, so nothing shows before it is known). */
+  lock: LockStatus | null;
   portfolioFilter: number | 'all';
   toasts: Toast[];
 }
@@ -71,6 +74,7 @@ export const useStore = create<AppState>(() => ({
   status: { metals: idle(), syp: idle(), crypto: idle(), stocks: idle(), fx: idle() },
   spCities: [],
   privacy: false,
+  lock: null,
   portfolioFilter: 'all',
   toasts: [],
 }));

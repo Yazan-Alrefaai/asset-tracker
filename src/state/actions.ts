@@ -13,6 +13,7 @@ import { scheduleAlertCheck } from './alerts';
 import { checkBudget } from './budget';
 import { runRecurring } from './recurring';
 import { groupTxs } from './derived';
+import { initLock, startAutoLock } from './lock';
 import { refreshPrices, startPriceEngine } from './prices';
 import { errorText, type PriceGroup, toast, toastUndo, useStore } from './store';
 import { RESTORED_KEY, restoreSafetyStamp } from './files';
@@ -75,6 +76,8 @@ async function backupBeforeUpgrade(): Promise<void> {
 
 async function doBoot(): Promise<void> {
   try {
+    await initLock(true);
+    startAutoLock();
     await backupBeforeUpgrade();
     await migrate(await getDb());
     const all = await loadEverything();
@@ -118,6 +121,7 @@ function sayWhatWasRestored(): void {
 
 async function doBootWidget(): Promise<void> {
   try {
+    await initLock(false);
     const all = await loadEverything();
     useStore.setState({ settings: parseSettings(all.settingsRows), ready: true });
     await onChange(async () => {

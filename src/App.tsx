@@ -1,6 +1,7 @@
 import { TriangleAlert } from 'lucide-react';
 import { useEffect } from 'react';
 import { Layout } from './components/Layout';
+import { LockScreen } from './components/LockScreen';
 import { Skeleton, Spinner } from './components/ui';
 import { MESSAGES } from './i18n';
 import { AlertsPage } from './pages/AlertsPage';
@@ -85,6 +86,7 @@ export default function App() {
   const ready = useStore((s) => s.ready);
   const bootError = useStore((s) => s.bootError);
   const lang = useStore((s) => s.settings.language);
+  const lock = useStore((s) => s.lock);
   const route = useRoute();
   useDocumentLanguage();
   useTheme();
@@ -107,13 +109,18 @@ export default function App() {
     );
   }
 
-  if (!ready && !IS_WIDGET_WINDOW) return <BootScreen name={t.appName} loading={t.common.loading} />;
+  if (!IS_WIDGET_WINDOW) {
+    // The lock is read first (a quick question), so a locked app shows its lock screen at once while
+    // the data loads behind it. Nothing of the data is drawn until it is unlocked.
+    if (lock == null) return <BootScreen name={t.appName} loading={t.common.loading} />;
+    if (lock.locked) return <LockScreen />;
+    if (!ready) return <BootScreen name={t.appName} loading={t.common.loading} />;
+  }
 
-  if (!ready) {
+  if (!ready || lock == null) {
     return (
       <div className="flex h-full items-center justify-center gap-3 text-muted">
         <Spinner className="h-5 w-5" />
-        {IS_WIDGET_WINDOW ? null : t.common.loading}
       </div>
     );
   }

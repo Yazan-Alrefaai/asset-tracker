@@ -24,6 +24,7 @@ Record what you paid, see **live prices**, and see your **profit/loss in US doll
 - **Income & expenses**: record salary, rent, groceries, bills and your own categories. See monthly income, spending and how much you kept, in USD and SYP at each day's rate, with a 12-month chart and a breakdown by category.
 - **Dashboard**: total value, allocation, value over time, and all holdings.
 - **Price history** on each asset's page: one price saved per day (gold by karat, the dollar rate, coins, stocks, your own prices), drawn for the last week, month, 3 months, year or all, with your average cost as a dashed line. Days when the app was closed or offline are left out, not guessed.
+- **App lock**: a PIN (4 to 12 digits, Arabic digits work too) and **Touch ID** on a Mac. The app asks when it opens, when you close its window, and after the minutes without use you choose (or press ⌘L / Ctrl+L). While locked, the widgets, the menu bar total and the notifications show no amounts. After five wrong PINs, each wrong try makes you wait longer (up to 5 minutes). Windows: PIN only.
 - **Your own price** for anything (property, a car, a business share, or the local price of an item).
 - **Arabic and English**, right-to-left layout, dark and light themes, and a "hide numbers" button.
 - **Backups**: an automatic daily copy (also while the app stays open for days), a copy before each database upgrade, JSON export/import, and CSV export for Excel (transactions, and income & expenses). **Restore** any copy from Settings (desktop): your current data is saved first, so a restore can itself be undone.
@@ -67,6 +68,8 @@ All data is in one SQLite file in your user folder, never in this repository:
 - Windows: `%APPDATA%\com.assettracker.desktop\asset-tracker.db`
 
 A copy is made every day in the `backups` folder next to it, and the copies from the last 14 days are kept (a backup never replaces another). **Settings → Restore from a backup** puts any of them back.
+
+The app lock keeps people away from the app, not from the file: the data file is not encrypted, so keep a login password on the computer too. The PIN is never stored, only a slow hash of it (Argon2id) in `lock.json` in the same folder. **Forgot your PIN?** On a Mac, the lock screen can turn the lock off with your Mac's login password. Anywhere else, quit the app and delete `lock.json`; your data is not touched.
 Nothing is sent anywhere except the price requests listed above.
 
 ## Build from source
@@ -118,6 +121,7 @@ MIT. Contributions are welcome.
 - **سجل السعر** في صفحة كل أصل: يُحفظ سعر واحد كل يوم (الذهب حسب العيار، سعر الدولار، العملات الرقمية، الأسهم، والأسعار التي تحددها أنت)، ويُرسم لآخر أسبوع أو شهر أو 3 أشهر أو سنة أو كله، مع متوسط تكلفتك كخط متقطع. الأيام التي كان فيها التطبيق مغلقاً أو دون إنترنت تُترك فارغة ولا تُخمَّن.
 - **سجل الإشعارات**: تُحفظ كل التنبيهات وتحذيرات الميزانية مع عدّاد لغير المقروء.
 - **الدخل والمصاريف**: سجّل الراتب والإيجار ومصروف البيت والفواتير وفئاتك الخاصة، واعرف كم دخل وكم صرفت وكم وفّرت كل شهر بالدولار والليرة حسب سعر كل يوم، مع رسم لآخر 12 شهراً وتوزيع حسب الفئة.
+- **قفل التطبيق**: رمز سري (من 4 إلى 12 رقماً، والأرقام العربية تعمل أيضاً) و**البصمة (Touch ID)** على الماك. يطلبه التطبيق عند فتحه، وعند إغلاق نافذته، وبعد دقائق تختارها دون استخدام (أو اضغط ⌘L أو Ctrl+L). أثناء القفل لا تظهر المبالغ في النوافذ الصغيرة ولا في شريط القوائم ولا في الإشعارات. بعد خمسة رموز خاطئة، كل محاولة خاطئة تزيد مدة الانتظار (حتى 5 دقائق). على ويندوز: الرمز السري فقط.
 - **عربي وإنكليزي**، من اليمين لليسار، وضع داكن وفاتح، وزر لإخفاء الأرقام.
 - **نسخ احتياطي**: نسخة تلقائية يومية (حتى لو بقي التطبيق مفتوحاً أياماً)، ونسخة قبل كل تحديث لقاعدة البيانات، وتصدير واستيراد JSON، وتصدير CSV لبرنامج Excel. **الاستعادة** من أي نسخة من صفحة الإعدادات (نسخة سطح المكتب): تُحفظ بياناتك الحالية أولاً، فيمكن التراجع عن الاستعادة نفسها.
 - **استيراد الدخل والمصاريف** من ملف CSV المُصدَّر من التطبيق، حتى بعد تعديله في Excel: معاينة أولاً، وتخطّي ما هو موجود، وإمكانية التراجع.
@@ -137,6 +141,8 @@ MIT. Contributions are welcome.
 ### بياناتك على جهازك فقط
 
 كل البيانات في ملف واحد على جهازك، وليست في هذا المستودع. لا يُرسل أي شيء إلى أي مكان عدا طلبات الأسعار.
+
+قفل التطبيق يمنع فتح التطبيق، لكنه لا يشفّر ملف البيانات، لذلك ضع كلمة سر لجهازك أيضاً. الرمز السري نفسه لا يُحفظ أبداً، بل بصمة بطيئة منه (Argon2id) في ملف `lock.json` في مجلد البيانات. **نسيت الرمز؟** على الماك تستطيع إلغاء القفل من شاشة القفل بكلمة سر الدخول إلى الماك. وفي غيره، أغلق التطبيق واحذف `lock.json`، وبياناتك لا تتأثر.
 
 الأسعار قد تتأخر أو تكون غير دقيقة. هذا التطبيق للمتابعة فقط وليس نصيحة مالية.
 

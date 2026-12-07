@@ -1,4 +1,5 @@
 mod db;
+mod lock;
 mod tray;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,6 +46,8 @@ pub fn run() {
             // Respect the saved choice from the very first second (before the screens have loaded).
             let keep = state.setting("keepInTray").is_none_or(|v| v.trim() != "false");
             app.state::<UiState>().keep_in_tray.store(keep, Ordering::Relaxed);
+            // The app lock lives next to the database; with a PIN set, the app starts locked.
+            app.manage(lock::LockState::load(&state.dir()));
             app.manage(state);
             tray::create(app)?;
             Ok(())
@@ -54,7 +57,19 @@ pub fn run() {
                 if window.label() == "main" {
                     if window.state::<UiState>().keep_in_tray.load(Ordering::Relaxed) {
                         api.prevent_close();
-                        let _ = window.hide();
+                        // Closed to the menu bar: lock first, so reopening asks for the PIN.
+                        if lock::lock_and_announce(window.app_handle(), &window.state::<lock::LockState>()) {
+                            // Hide a moment later, once the lock screen is drawn: a hidden window keeps
+                            // its last picture (shown again on reopen and in Mission Control), and that
+                            // picture must be the lock screen, never the amounts.
+                            let w = window.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_millis(300));
+                                let _ = w.hide();
+                            });
+                        } else {
+                            let _ = window.hide();
+                        }
                     } else {
                         window.app_handle().exit(0);
                     }
@@ -71,6 +86,15 @@ pub fn run() {
             db::db_info,
             db::open_data_folder,
             tray::tray_update,
+            lock::lock_status,
+            lock::lock_enable,
+            lock::lock_change_pin,
+            lock::lock_disable,
+            lock::lock_set_biometric,
+            lock::lock_now,
+            lock::lock_unlock_pin,
+            lock::lock_unlock_biometric,
+            lock::lock_forgot_pin,
             set_keep_in_tray,
             show_main_window,
             quit_app,

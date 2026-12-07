@@ -24,6 +24,11 @@ pub struct DbState {
 }
 
 impl DbState {
+    /// The folder the database lives in (the app's data folder, or ASSET_TRACKER_DATA_DIR).
+    pub fn dir(&self) -> PathBuf {
+        self.path.parent().map(Path::to_path_buf).unwrap_or_default()
+    }
+
     /// Raw JSON value of a saved setting (None before the first run created the table).
     pub fn setting(&self, key: &str) -> Option<String> {
         let conn = self.conn.lock().ok()?;

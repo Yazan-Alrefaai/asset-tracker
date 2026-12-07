@@ -1,7 +1,8 @@
-import { Bell, ChartLine, Eye, EyeOff, HandCoins, LayoutDashboard, Receipt, RefreshCw, Settings, Wallet } from 'lucide-react';
+import { Bell, ChartLine, Eye, EyeOff, HandCoins, LayoutDashboard, LockKeyhole, Receipt, RefreshCw, Settings, Wallet } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useT } from '../i18n';
-import { isTauri } from '../lib/platform';
+import { isMac, isTauri } from '../lib/platform';
+import { lockNow } from '../state/lock';
 import { useMarket } from '../state/derived';
 import { refreshPrices } from '../state/prices';
 import type { Route } from '../state/router';
@@ -9,7 +10,7 @@ import { PRICE_GROUPS, useStore } from '../state/store';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Flash, useFmt } from './Money';
 import { StalePrices } from './StalePrices';
-import { Skeleton, Toaster, cx } from './ui';
+import { IconButton, Skeleton, Toaster, cx } from './ui';
 
 function NavItem({ active, icon, label, href, badge = 0 }: { active: boolean; icon: ReactNode; label: string; href: string; badge?: number }) {
   return (
@@ -108,12 +109,18 @@ function PriceStatus() {
 export function Layout({ route, children }: { route: Route; children: ReactNode }) {
   const t = useT();
   const unread = useStore((s) => s.notices.reduce((n, x) => n + (x.read ? 0 : 1), 0));
+  const lockOn = useStore((s) => !!s.lock?.enabled);
   return (
     <div className="flex h-full">
       <aside className="flex w-60 shrink-0 flex-col border-e border-line bg-surface">
-        <div className="flex items-center gap-2.5 px-5 pb-4 pt-5">
+        <div className="flex items-center gap-2.5 pb-4 pe-3 ps-5 pt-5">
           <img src="/app-icon.svg" alt="" className="h-8 w-8" />
-          <span className="text-[15px] font-semibold text-ink">{t.appName}</span>
+          <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink">{t.appName}</span>
+          {lockOn && (
+            <IconButton label={isMac ? t.lock.shortcutMac : t.lock.shortcut} onClick={() => void lockNow().catch(() => {})}>
+              <LockKeyhole className="h-4 w-4" />
+            </IconButton>
+          )}
         </div>
         <nav className="flex flex-col gap-0.5 px-3">
           <NavItem href="#/" active={route.name === 'dashboard' || route.name === 'asset'} icon={<LayoutDashboard className="h-4 w-4" />} label={t.nav.dashboard} />
