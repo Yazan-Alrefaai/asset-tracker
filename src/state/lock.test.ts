@@ -1,0 +1,112 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LockError } from '../lib/lock';
+import type { useStore as Store } from './store';
+
+let useStore: typeof Store;
+
+/** A new start of the app: fresh modules (the store too), the same browser storage. */
+async function fresh() {
+  vi.resetModules();
+  ({ useStore } = await import('./store'));
+  return import('./lock');
+}
+
+const err = async (p: Promise<unknown>): Promise<LockError> => {
+  try {
+    await p;
+  } catch (e) {
+    return e as LockError;
+  }
+  throw new Error('expected an error');
+};
+
+beforeEach(() => {
+  localStorage.clear();
+});
+afterEach(() => vi.useRealTimers());
+
+describe('browser stand-in', () => {
+  it('starts open with no PIN, and keeps only a hash of the PIN', async () => {
+    const lock = await fresh();
+    await lock.initLock(true);
+    expect(useStore.getState().lock).toMatchObject({ enabled: false, locked: false });
+    await lock.enableLock('١٢٣٤', false);
+    expect(useStore.getState().lock).toMatchObject({ enabled: true, locked: false });
+    const saved = localStorage.getItem('asset-tracker:lock') ?? '';
+    expect(saved).not.toContain('1234');
+    expect(JSON.parse(saved)).toMatchObject({ failures: 0 });
+  });
+
+  it('starts locked after a reload when a PIN is set, and opens with the same PIN in Latin digits', async () => {
+    await (await fresh()).enableLock('٤٣٢١', false);
+    const lock = await fresh();
+    await lock.initLock(true);
+    expect(useStore.getState().lock?.locked).toBe(true);
+    await lock.unlockWithPin('4321');
+    expect(useStore.getState().lock?.locked).toBe(false);
+  });
+
+  it('counts wrong PINs, then makes you wait', async () => {
+    const lock = await fresh();
+    await lock.enableLock('2468', false);
+    await lock.lockNow();
+    for (let left = 4; left >= 1; left--) expect(await err(lock.unlockWithPin('0000'))).toMatchObject({ code: 'wrong-pin', triesLeft: left });
+    expect(await err(lock.unlockWithPin('0000'))).toMatchObject({ code: 'wait', waitSeconds: 30 });
+    // Even the right PIN waits.
+    expect(await err(lock.unlockWithPin('2468'))).toMatchObject({ code: 'wait' });
+    expect(useStore.getState().lock).toMatchObject({ locked: true });
+    expect(useStore.getState().lock?.waitSeconds).toBeGreaterThan(0);
+  });
+
+  it('needs the current PIN to change or remove it', async () => {
+    const lock = await fresh();
+    await lock.enableLock('1111', false);
+    expect(await err(lock.changeLockPin('9999', '2222'))).toMatchObject({ code: 'wrong-pin' });
+    await lock.changeLockPin('1111', '2222');
+    expect(await err(lock.disableLock('1111'))).toMatchObject({ code: 'wrong-pin' });
+    await lock.disableLock('2222');
+    expect(useStore.getState().lock).toMatchObject({ enabled: false, locked: false });
+    expect(localStorage.getItem('asset-tracker:lock')).toBeNull();
+  });
+
+  it('refuses short PINs and has no Touch ID', async () => {
+    const lock = await fresh();
+    expect(await err(lock.enableLock('12', false))).toMatchObject({ code: 'bad-pin' });
+    await lock.enableLock('1234', false);
+    await lock.lockNow();
+    expect(await err(lock.unlockWithBiometric('r', 'f'))).toMatchObject({ code: 'unavailable' });
+    expect(await err(lock.forgotPin('r'))).toMatchObject({ code: 'unavailable' });
+  });
+
+  it('locks by itself after the chosen minutes without use, and with Ctrl+L', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const lock = await fresh();
+    await lock.enableLock('1234', false);
+    useStore.setState((s) => ({ settings: { ...s.settings, lockAfter: 5 } }));
+    const stop = lock.startAutoLock();
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    window.dispatchEvent(new Event('pointerdown')); // still in use
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(useStore.getState().lock?.locked).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000 + 10_000);
+    expect(useStore.getState().lock?.locked).toBe(true);
+    await lock.unlockWithPin('1234');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', ctrlKey: true }));
+    await vi.waitFor(() => expect(useStore.getState().lock?.locked).toBe(true));
+    stop();
+  });
+});
+
+describe('start-up', () => {
+  it('stays locked when following changes fails', async () => {
+    await (await fresh()).enableLock('1234', false);
+    const lock = await fresh();
+    const add = vi.spyOn(window, 'addEventListener').mockImplementationOnce(() => {
+      throw new Error('no events');
+    });
+    await lock.initLock(true);
+    add.mockRestore();
+    expect(useStore.getState().lock).toMatchObject({ enabled: true, locked: true });
+  });
+});

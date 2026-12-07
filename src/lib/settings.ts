@@ -1,4 +1,5 @@
 import { DEFAULT_EMERGENCY_TARGET, isEmergencyTarget, type EmergencyTarget } from './emergency';
+import { DEFAULT_LOCK_AFTER, isLockAfter, type LockAfter } from './lock';
 
 export type Language = 'en' | 'ar';
 export type Theme = 'system' | 'light' | 'dark';
@@ -60,6 +61,9 @@ export interface Settings {
   /** Your own monthly spending for the emergency fund (null = average of recorded expenses). */
   emergencyMonthly: number | null;
   emergencyCurrency: 'USD' | 'SYP';
+
+  /** App lock: minutes without use before the app locks itself (0 = only when the window is closed). */
+  lockAfter: LockAfter;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -91,6 +95,7 @@ export const DEFAULT_SETTINGS: Settings = {
   emergencyMonths: DEFAULT_EMERGENCY_TARGET,
   emergencyMonthly: null,
   emergencyCurrency: 'USD',
+  lockAfter: DEFAULT_LOCK_AFTER,
 };
 
 export function initialLanguage(): Language {
@@ -131,6 +136,7 @@ export function parseSettings(rows: { key: string; value: string }[]): Settings 
   if (s.emergencyMonthly != null && !(typeof s.emergencyMonthly === 'number' && s.emergencyMonthly > 0 && Number.isFinite(s.emergencyMonthly)))
     s.emergencyMonthly = null;
   if (s.emergencyCurrency !== 'USD' && s.emergencyCurrency !== 'SYP') s.emergencyCurrency = 'USD';
+  if (!isLockAfter(s.lockAfter)) s.lockAfter = DEFAULT_LOCK_AFTER;
   return s;
 }
 

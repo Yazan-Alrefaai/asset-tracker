@@ -1,4 +1,5 @@
 /** Notification history and the single place that tells the user something (toast + history + system notification). */
+import { MESSAGES } from '../i18n';
 import { getDb } from '../lib/db';
 import * as repo from '../lib/db/repo';
 import type { NewNotice } from '../lib/model';
@@ -20,7 +21,11 @@ export async function notifyUser(n: NewNotice): Promise<void> {
   } catch {
     /* the history is best-effort; the toast and system notification still go out */
   }
-  if (useStore.getState().settings.notifications) await sendSystemNotification(n.title, n.body);
+  const st = useStore.getState();
+  if (!st.settings.notifications) return;
+  // While locked, the notification only says that something happened (amounts stay hidden).
+  if (st.lock?.locked !== false) await sendSystemNotification(MESSAGES[st.settings.language].lock.notificationTitle, MESSAGES[st.settings.language].lock.notificationBody);
+  else await sendSystemNotification(n.title, n.body);
 }
 
 export async function markAllNoticesRead(): Promise<void> {

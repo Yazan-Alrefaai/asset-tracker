@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Pin, PinOff, X } from 'lucide-react';
+import { Eye, EyeOff, LockKeyhole, Pin, PinOff, X } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { unitLabel } from '../components/assetText';
 import { useTicker } from '../components/Layout';
@@ -90,12 +90,36 @@ function AssetBody({ assetId }: { assetId: number }) {
   );
 }
 
+/** What a widget shows while the app is locked: no numbers, no names, a way to the lock screen. */
+function LockedBody() {
+  const t = useT();
+  async function openApp() {
+    if (!isTauri) return window.opener?.focus();
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('show_main_window');
+  }
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
+      <LockKeyhole className="h-5 w-5 text-muted" aria-hidden />
+      <p className="text-sm font-medium text-ink-2">{t.lock.widgetLocked}</p>
+      <button
+        type="button"
+        onClick={() => void openApp()}
+        className="rounded-md px-2 py-1 text-xs font-semibold text-accent-ink hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+      >
+        {t.lock.widgetOpen}
+      </button>
+    </div>
+  );
+}
+
 /** A small always-on-top window showing one live card. Drag it anywhere; it remembers where it was. */
 export function WidgetView({ kind, refId }: { kind: WidgetKind; refId: number }) {
   const t = useT();
   const f = useFmt();
   useTicker(20_000);
   const privacy = useStore((s) => s.privacy);
+  const locked = useStore((s) => s.lock?.locked !== false);
   const portfolios = useStore((s) => s.portfolios);
   const asset = useStore((s) => (kind === 'asset' ? s.assets.find((a) => a.id === refId) : undefined));
   const status = useStore((s) => s.status);
@@ -159,8 +183,9 @@ export function WidgetView({ kind, refId }: { kind: WidgetKind; refId: number })
     await win.close();
   }
 
-  const title =
-    kind === 'prices'
+  const title = locked
+    ? t.appName
+    : kind === 'prices'
       ? t.widgets.prices
       : kind === 'asset'
         ? (asset?.name ?? t.widgets.total)
@@ -180,9 +205,11 @@ export function WidgetView({ kind, refId }: { kind: WidgetKind; refId: number })
       <div className="mb-2 flex items-center gap-1">
         <img src="/app-icon.svg" alt="" className="h-4 w-4" />
         <span className="flex-1 truncate ps-1 text-xs font-semibold text-ink-2">{title}</span>
-        <WidgetButton label={privacy ? t.common.showNumbers : t.common.hideNumbers} onClick={() => useStore.setState({ privacy: !privacy })}>
-          {privacy ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-        </WidgetButton>
+        {!locked && (
+          <WidgetButton label={privacy ? t.common.showNumbers : t.common.hideNumbers} onClick={() => useStore.setState({ privacy: !privacy })}>
+            {privacy ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+          </WidgetButton>
+        )}
         {isTauri && (
           <WidgetButton label={onTop ? t.widgets.unpin : t.widgets.pin} onClick={() => void togglePin()}>
             {onTop ? <Pin className="h-3.5 w-3.5" /> : <PinOff className="h-3.5 w-3.5" />}
@@ -193,11 +220,17 @@ export function WidgetView({ kind, refId }: { kind: WidgetKind; refId: number })
         </WidgetButton>
       </div>
       <div className={cx('min-h-0 flex-1 overflow-hidden')}>
-        {kind === 'total' && <TotalBody portfolioId={refId} />}
-        {kind === 'prices' && <PricesBody />}
-        {kind === 'asset' && <AssetBody assetId={refId} />}
+        {locked ? (
+          <LockedBody />
+        ) : (
+          <>
+            {kind === 'total' && <TotalBody portfolioId={refId} />}
+            {kind === 'prices' && <PricesBody />}
+            {kind === 'asset' && <AssetBody assetId={refId} />}
+          </>
+        )}
       </div>
-      <p className="mt-1 truncate text-[11px] text-muted">{lastUpdate ? t.common.updated(f.ago(lastUpdate)) : t.common.notUpdated}</p>
+      {!locked && <p className="mt-1 truncate text-[11px] text-muted">{lastUpdate ? t.common.updated(f.ago(lastUpdate)) : t.common.notUpdated}</p>}
     </div>
   );
 }
