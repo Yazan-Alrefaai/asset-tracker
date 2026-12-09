@@ -1,6 +1,7 @@
+import { zeroIfNoise } from '../format';
 import { ASSET_TYPES, type Asset, type AssetType, type Tx } from '../model';
 import type { Market } from './market';
-import { type UnitValue, unitValue } from './valuation';
+import { type UnitValue, liveTradePrice, unitValue } from './valuation';
 
 const EPS = 1e-9;
 
@@ -51,6 +52,9 @@ interface Ledger {
   qty: number;
   costUsd: number;
   costSyp: number | null;
+  /** The part of that cost which went on fees (for gold, the making charge). */
+  feesUsd: number;
+  feesSyp: number | null;
   realizedUsd: number;
   realizedSyp: number | null;
   oversold: boolean;
@@ -58,23 +62,37 @@ interface Ledger {
   sells: Map<number, SellResult>;
 }
 
-/** Walks the transactions in date order with the average-cost method. */
+/**
+ * Walks the transactions (in sortTxs order) with the average-cost method. Only the day of each one is known,
+ * not the time, so the order you typed them in stands, except for a sale bigger than what you held: it must
+ * have come after some of that day's buys typed later, so just enough of those count first, in the order you
+ * typed them. A sale you could cover keeps its place: selling an old ring and then buying a new one on one
+ * visit to the jeweler must not blend the two into one average cost.
+ */
 function runLedger(list: Tx[]): Ledger {
   let qty = 0;
   let costUsd = 0;
   let costSyp: number | null = 0;
+  let feesUsd = 0;
+  let feesSyp: number | null = 0;
   let realizedUsd = 0;
   let realizedSyp: number | null = 0;
+  // What the sales were worked out from (for each, the larger of what it brought in and what the part sold
+  // had cost), to tell a real profit from float noise.
+  let soldUsd = 0;
+  let soldSyp = 0;
   let oversold = false;
   const sells = new Map<number, SellResult>();
 
-  for (const t of list) {
+  const apply = (t: Tx): void => {
     const usdRate = t.usdRate > 0 ? t.usdRate : 1;
     const gross = t.quantity * t.price;
     if (t.kind === 'buy') {
       const total = gross + t.fees;
       costUsd += total / usdRate;
       costSyp = addN(costSyp, sypAmount(total, t));
+      feesUsd += t.fees / usdRate;
+      feesSyp = addN(feesSyp, sypAmount(t.fees, t));
       qty += t.quantity;
     } else {
       const proceeds = gross - t.fees;
@@ -88,12 +106,46 @@ function runLedger(list: Tx[]): Ledger {
       sells.set(t.id, { usd: gainUsd, syp: gainSyp, costUsd: partUsd, costSyp: partSyp });
       realizedUsd += gainUsd;
       realizedSyp = realizedSyp == null || gainSyp == null ? null : realizedSyp + gainSyp;
+      soldUsd += Math.max(Math.abs(proceeds / usdRate), Math.abs(partUsd));
+      soldSyp += Math.max(Math.abs(proceedsSyp ?? 0), Math.abs(partSyp ?? 0));
       costUsd -= partUsd;
       costSyp = costSyp == null || partSyp == null ? null : costSyp - partSyp;
-      qty -= t.quantity;
+      feesUsd -= feesUsd * frac;
+      feesSyp = feesSyp == null ? null : feesSyp - feesSyp * frac;
+      // Never below zero: selling more than you had must not swallow the next buys.
+      qty = Math.max(0, qty - t.quantity);
+      if (qty <= EPS) {
+        // Sold out: what is left cost nothing, in either currency, so the next buy starts clean even if
+        // an earlier buy had no SYP rate.
+        qty = 0;
+        costUsd = 0;
+        costSyp = 0;
+        feesUsd = 0;
+        feesSyp = 0;
+      }
     }
+  };
+
+  // Positions of the buys already counted ahead of a sale typed before them.
+  const early = new Set<number>();
+  for (let i = 0; i < list.length; i++) {
+    if (early.has(i)) continue;
+    const t = list[i];
+    if (t.kind === 'sell') {
+      for (let j = i + 1; j < list.length && list[j].date === t.date && t.quantity > qty + EPS; j++) {
+        if (list[j].kind === 'buy' && !early.has(j)) {
+          apply(list[j]);
+          early.add(j);
+        }
+      }
+    }
+    apply(t);
   }
-  return { qty, costUsd, costSyp, realizedUsd, realizedSyp, oversold, sells };
+  // Selling at the price paid leaves rounding that adds up over sales of millions: 3,000,000 dollars sold
+  // back at the rate paid, in ten lots, left 1.2e-7 pounds. That is no profit, so it is exactly 0.
+  realizedUsd = zeroIfNoise(realizedUsd, soldUsd);
+  if (realizedSyp != null) realizedSyp = zeroIfNoise(realizedSyp, soldSyp);
+  return { qty, costUsd, costSyp, feesUsd, feesSyp, realizedUsd, realizedSyp, oversold, sells };
 }
 
 export function computeHolding(asset: Asset, txs: Tx[], m: Market): Holding {
@@ -183,6 +235,48 @@ export function vsAverageCost(h: Holding): TxOutcome {
   return { pnlUsd, pnlSyp, pctUsd: pct(pnlUsd, h.avgCostUsd), pctSyp: pct(pnlSyp, h.avgCostSyp) };
 }
 
+/** Break-even in one currency, per unit. */
+export interface BreakEvenPrice {
+  /** Selling at this price gets back what you paid: your average cost, fees and making charge included. */
+  at: number;
+  /** The part of `at` that went on fees (for gold, the making charge), which a buyer does not pay back. */
+  fees: number;
+  /** What buyers pay today (the market's buy price). */
+  market: number;
+  /** How much the market price must still rise to reach `at` (0 or less: it already has). */
+  rise: number;
+}
+
+export interface BreakEven {
+  usd: BreakEvenPrice | null;
+  syp: BreakEvenPrice | null;
+}
+
+/**
+ * The price per unit at which selling what you hold gets back what you paid, next to what buyers pay
+ * today, in USD and in SYP. A currency is left out when one of its figures is unknown, or when the asset
+ * is that currency itself (a dollar always sells for a dollar). Null when nothing is held or nothing is known,
+ * and for a price you set yourself.
+ */
+export function breakEven(asset: Asset, txs: Tx[], m: Market): BreakEven | null {
+  // Pounds are the home currency: their price in dollars is a tiny reciprocal nobody sells by.
+  if (asset.type === 'cash' && asset.symbol === 'SYP') return null;
+  // A price you set yourself is your own valuation, not what buyers pay, and "hide numbers" keeps it private.
+  if (unitValue(asset, m).basis === 'manual') return null;
+  const l = runLedger(sortTxs(txs.filter((t) => t.assetId === asset.id)));
+  if (l.qty <= EPS) return null;
+  const side = (currency: 'USD' | 'SYP', cost: number | null, fees: number | null): BreakEvenPrice | null => {
+    if (cost == null || fees == null || (asset.type === 'cash' && asset.symbol === currency)) return null;
+    const market = liveTradePrice(asset, m, 'sell', currency);
+    if (market == null || !(market > 0)) return null;
+    const at = cost / l.qty;
+    return { at, fees: fees / l.qty, market, rise: (at - market) / market };
+  };
+  const usd = side('USD', l.costUsd, l.feesUsd);
+  const syp = side('SYP', l.costSyp, l.feesSyp);
+  return usd || syp ? { usd, syp } : null;
+}
+
 export type HoldingSort = 'name' | 'value' | 'pnl' | 'pnlPct';
 
 /**
@@ -212,6 +306,8 @@ export function sortHoldings(hs: Holding[], key: HoldingSort, dir: 'asc' | 'desc
 export interface TypeSlice {
   type: AssetType;
   valueUsd: number;
+  /** Sum of the holdings' own SYP values (null when one has none), so pounds never go through dollars. */
+  valueSyp: number | null;
   share: number;
 }
 
@@ -247,6 +343,7 @@ export function summarize(holdings: Holding[]): Summary {
   let missing = 0;
   let openCount = 0;
   const byType = new Map<AssetType, number>();
+  const sypByType = new Map<AssetType, number | null>();
 
   for (const h of holdings) {
     realizedUsd += h.realizedUsd;
@@ -266,11 +363,14 @@ export function summarize(holdings: Holding[]): Summary {
     pricedCostUsd += h.costUsd;
     pricedCostSyp = addN(pricedCostSyp, h.costSyp);
     byType.set(h.asset.type, (byType.get(h.asset.type) ?? 0) + h.valueUsd);
+    const typeSyp = sypByType.get(h.asset.type);
+    sypByType.set(h.asset.type, addN(typeSyp === undefined ? 0 : typeSyp, h.valueSyp));
   }
 
   const slices = ASSET_TYPES.filter((t) => (byType.get(t) ?? 0) > 0).map((type) => ({
     type,
     valueUsd: byType.get(type) ?? 0,
+    valueSyp: sypByType.get(type) ?? null,
     share: valueUsd > 0 ? (byType.get(type) ?? 0) / valueUsd : 0,
   }));
 

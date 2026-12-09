@@ -9,11 +9,23 @@ import type { Portfolio, PortfolioKind } from '../lib/model';
 import { addPortfolio, editPortfolio, removePortfolio } from '../state/actions';
 import { portfolioName, useHoldings } from '../state/derived';
 import { go } from '../state/router';
-import { errorText, toast, useStore } from '../state/store';
+import { type AppState, errorText, toast, useStore } from '../state/store';
+
+/** What deleting a portfolio deletes with it: every asset (archived and sold ones too) and everything they hold. */
+function contentsOf(p: Portfolio, st: Pick<AppState, 'assets' | 'txs' | 'cashflows' | 'recurring'>) {
+  const assets = new Set(st.assets.filter((a) => a.portfolioId === p.id).map((a) => a.id));
+  return {
+    assets: assets.size,
+    txs: st.txs.filter((x) => assets.has(x.assetId)).length,
+    entries: st.cashflows.filter((f) => f.portfolioId === p.id).length,
+    rules: st.recurring.filter((r) => r.portfolioId === p.id).length,
+  };
+}
 
 function PortfolioDialog({ portfolio, onClose }: { portfolio?: Portfolio; onClose: () => void }) {
   const t = useT();
-  const [name, setName] = useState(portfolio ? portfolioName(portfolio, t) : '');
+  // The saved name, not the translated default: an unnamed portfolio stays unnamed (its default is the placeholder).
+  const [name, setName] = useState(portfolio?.name ?? '');
   const [kind, setKind] = useState<PortfolioKind>(portfolio?.kind ?? 'business');
   const [saving, setSaving] = useState(false);
   async function save() {
@@ -64,6 +76,10 @@ export function PortfoliosPage() {
   const t = useT();
   const f = useFmt();
   const portfolios = useStore((s) => s.portfolios);
+  const assets = useStore((s) => s.assets);
+  const txs = useStore((s) => s.txs);
+  const cashflows = useStore((s) => s.cashflows);
+  const recurring = useStore((s) => s.recurring);
   const holdings = useHoldings('all');
   const [dialog, setDialog] = useState<{ portfolio?: Portfolio } | null>(null);
   const [toDelete, setToDelete] = useState<Portfolio | null>(null);
@@ -130,7 +146,7 @@ export function PortfoliosPage() {
       {dialog && <PortfolioDialog portfolio={dialog.portfolio} onClose={() => setDialog(null)} />}
       <ConfirmModal
         open={!!toDelete}
-        message={toDelete ? t.portfolios.confirmDelete(portfolioName(toDelete, t)) : ''}
+        message={toDelete ? t.portfolios.confirmDelete(portfolioName(toDelete, t), contentsOf(toDelete, { assets, txs, cashflows, recurring })) : ''}
         confirmLabel={t.common.delete}
         onClose={() => setToDelete(null)}
         onConfirm={async () => {

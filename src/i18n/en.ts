@@ -34,11 +34,20 @@ export const en = {
     allPortfolios: 'All portfolios',
     required: 'Required',
     mustBePositive: 'Must be more than 0',
+    notNegative: 'Must be 0 or more',
     enterNumber: 'Enter a number',
+    dateTooEarly: 'Enter the full year (1900 or later)',
+    dateInFuture: 'The date cannot be in the future',
+    /** Under a number box: how a number typed with separators or Arabic digits was read. */
+    readAs: (v: string) => `Read as ${v}`,
     somethingWrong: 'Something went wrong',
     old: (n: string) => `${n} old`,
     browserDemo: 'Browser demo: data is saved in this browser only.',
+    notSavedTitle: 'Your changes are not being saved',
+    notSavedBody: 'This browser has no room left for the app’s data (or does not allow saving), so your latest changes will be gone after a reload. Export a backup in Settings to keep them.',
+    notSavedAction: 'Open Settings',
     undo: 'Undo',
+    undoFailed: 'Could not undo',
     crashTitle: 'This page hit a problem',
     crashBody: 'Your data is safe. Reload the app, or open another page from the side menu. If it keeps happening, copy the details and send them to support.',
     reload: 'Reload',
@@ -103,6 +112,9 @@ export const en = {
     today: 'Today',
     sinceDay: (d: string) => `since ${d}`,
     ranges: { '1W': '1W', '1M': '1M', '3M': '3M', '1Y': '1Y', ALL: 'All' },
+    /** Names of the chart's switches, for screen readers. */
+    chartCurrency: 'Chart currency',
+    chartRange: 'Chart period',
     gainNote: 'Price moves only: money you add or take out is not counted.',
     holdings: 'Your assets',
     addAsset: 'Add asset',
@@ -140,6 +152,16 @@ export const en = {
     colPnl: 'Profit / loss',
     pnlHint: 'Profit / loss: each buy is compared with today’s price (fees included); each sell shows the profit you took.',
     vsAvgCost: 'vs your average cost',
+    /** The price per unit at which selling gets back what you paid; amounts come formatted. */
+    breakEven: {
+      title: 'Break-even price',
+      line: (market: string, at: string, unit: string) => `The market pays ${market}/${unit} today; you break even at ${at}/${unit}.`,
+      rise: (pct: string) => `The price must rise ${pct} for a sale to get back what you paid.`,
+      reached: 'Selling at today’s price gets back what you paid.',
+      makingCharge: (amount: string, unit: string, metal: 'gold' | 'silver') =>
+        `Your break-even includes ${amount}/${unit} of making charge. Buyers pay for the ${metal} only, so the making charge is not paid back when you sell.`,
+      fees: (amount: string, unit: string) => `Your break-even includes ${amount}/${unit} of fees, which are not paid back when you sell.`,
+    },
     buy: 'Buy',
     sell: 'Sell',
     editAsset: 'Edit asset',
@@ -197,6 +219,9 @@ export const en = {
     titleBuy: 'Add buy',
     titleSell: 'Add sell',
     titleEdit: 'Edit transaction',
+    /** Names of the Buy/Sell and Per unit/Total switches, for screen readers. */
+    kind: 'Transaction type',
+    priceMode: 'Price entered as',
     date: 'Date',
     amount: (unit: string) => `Amount (${unit})`,
     perUnit: (unit: string) => `Price per ${unit}`,
@@ -212,6 +237,8 @@ export const en = {
     usdRate: (cur: string) => `1 USD in ${cur} on that day`,
     sypRate: '1 USD in Syrian pounds (new) on that day',
     sypRateHelp: 'Used to show your profit in Syrian pounds. Pre-filled with today’s market rate; change it for older dates.',
+    backdatedRate: (date: string, paidInPounds: boolean) =>
+      `This uses today’s dollar rate. For an honest profit in ${paidInPounds ? 'dollars' : 'pounds'}, type the rate of ${date}.`,
     oldNote: 'Amounts will be saved in new pounds (÷100).',
     notes: 'Notes',
     total: 'Total',
@@ -269,7 +296,18 @@ export const en = {
     name: 'Name',
     kind: 'Type',
     assets: (n: number) => (n === 1 ? '1 asset' : `${n} assets`),
-    confirmDelete: (name: string) => `Delete portfolio “${name}” with all its assets and transactions? This cannot be undone.`,
+    /** Names everything that goes with the portfolio (the database deletes all of it), leaving out what it has none of. */
+    confirmDelete: (name: string, c: { assets: number; txs: number; entries: number; rules: number }) => {
+      const parts = [
+        c.assets ? (c.assets === 1 ? '1 asset' : `${c.assets} assets`) : '',
+        c.txs ? (c.txs === 1 ? '1 buy or sell' : `${c.txs} buys and sells`) : '',
+        c.entries ? (c.entries === 1 ? '1 income or expense entry' : `${c.entries} income & expense entries`) : '',
+        c.rules ? (c.rules === 1 ? '1 repeating entry' : `${c.rules} repeating entries`) : '',
+      ].filter(Boolean);
+      if (!parts.length) return `Delete portfolio “${name}”? This cannot be undone.`;
+      const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+      return `Delete portfolio “${name}” with everything in it: ${list}? This cannot be undone.`;
+    },
     lastOne: 'You need at least one portfolio.',
     hint: 'Keep personal and business money apart. The dashboard can show one portfolio or all of them together.',
   },
@@ -301,6 +339,22 @@ export const en = {
     imported: 'Backup imported',
     exported: 'File saved',
     invalidBackup: 'This file is not an Asset Tracker backup.',
+    newerBackup: 'This backup is from a newer version of the app, so it can’t be imported here. Update Asset Tracker, then try again.',
+    importPreview: {
+      made: 'Made',
+      dateUnknown: 'Date unknown',
+      format: 'Backup format',
+      inBackup: 'In the backup',
+      inApp: 'Now in the app',
+      portfolios: 'Portfolios',
+      assets: 'Assets',
+      transactions: 'Buys and sells',
+      cashflows: 'Income & expense entries',
+      alerts: 'Price alerts',
+      safetyCopy: 'A copy of your current data is saved first, so you can come back to it.',
+      noCopy: 'The browser demo keeps no copy of your current data: export a backup first if you may want it back.',
+      replace: 'Replace all data',
+    },
     about: 'About',
     version: (v: string) => `Version ${v}`,
     license: 'Free and open source (MIT license).',
@@ -349,6 +403,9 @@ export const en = {
     below: 'Below',
     value: 'Price',
     now: (v: string) => `Now: ${v}`,
+    /** How far the value still has to move to reach the line: "2.78% away". */
+    away: (pct: string) => `${pct} away`,
+    reached: 'Line reached',
     alreadyMet: 'This is already true, so you will be notified right away.',
     repeat: 'Notify me every time it crosses (not only once)',
     note: 'Note',
@@ -399,8 +456,10 @@ export const en = {
     debtsHelp: 'Deducted before zakat is calculated.',
     due: 'Zakat due',
     notDue: 'No zakat due',
+    notWorkedOut: 'Zakat not worked out yet',
     belowNisab: 'Your zakatable wealth is below the nisab.',
     noPrices: 'Waiting for gold and silver prices to calculate the nisab.',
+    noDebtsRate: (code: string) => `Waiting for the ${code} exchange rate to subtract your debts.`,
     wealth: 'Zakatable wealth',
     afterDebts: 'After debts',
     nisab: 'Nisab',
@@ -437,6 +496,12 @@ export const en = {
     kept: (pct: string) => `You kept ${pct} of your income`,
     overspent: (pct: string) => `You spent ${pct} more than you earned`,
     perMonth: (v: string) => `≈ ${v} a month`,
+    /** "+12.0% vs November 2026"; while this month is running, against the same days of the one before. */
+    vsMonth: (change: string, month: string, sameDays: boolean) =>
+      sameDays ? `${change} vs the same days of ${month}` : `${change} vs ${month}`,
+    /** "+12.0% vs 2025"; while this year is running, against the same days of the one before. */
+    vsYear: (change: string, year: string, sameDays: boolean) =>
+      sameDays ? `${change} vs the same days of ${year}` : `${change} vs ${year}`,
     entries: (n: number) => (n === 1 ? '1 entry' : `${n} entries`),
     period: 'Period',
     thisMonth: 'This month',
@@ -476,6 +541,7 @@ export const en = {
       titleIncome: 'Add income',
       titleExpense: 'Add expense',
       titleEdit: 'Edit entry',
+      kind: 'Entry type',
       date: 'Date',
       amount: 'Amount',
       currency: 'Currency',
@@ -545,6 +611,7 @@ export const en = {
       amount: 'the amount must be a number above 0',
       currency: 'the currency must be a code like USD or SYP',
       rate: 'the USD rate is missing for this currency',
+      unclear: 'a number can be read two ways (1.500 may be 1.5 or 1500): write it without thousands separators, or add a 0 after its decimals (1.5000)',
     },
     unknownPortfolio: (names: string) => `Portfolio not found: ${names}. Add those entries to:`,
     preview: 'First entries',
@@ -595,6 +662,15 @@ export const en = {
     over: (v: string) => `${v} over budget`,
     used: (pct: string) => `${pct} used`,
     daysLeft: (n: number) => (n === 1 ? '1 day left this month' : `${n} days left this month`),
+    /** "You can spend $21.20 a day until Dec 31" */
+    perDay: (v: string, until: string) => `You can spend ${v} a day until ${until}`,
+    /** On the month's last day. */
+    perDayToday: (v: string) => `You can spend ${v} today`,
+    /** Where the month lands at the pace so far: "At this pace: $310.00 of $600.00 by the end of the month" */
+    pace: (projected: string, limit: string) => `At this pace: ${projected} of ${limit} by the end of the month`,
+    paceHint: 'Repeating entries count once, including those due later this month; everything else is projected from your spending so far.',
+    /** Set aside before the daily amount, and counted in the pace: "Repeating expenses due later this month: $300.00" */
+    upcoming: (v: string) => `Repeating expenses due later this month: ${v}`,
     nearTitle: 'You have used 80% of your monthly budget',
     overTitle: 'You are over your monthly budget',
     body: (spent: string, limit: string) => `Spent ${spent} of ${limit} this month.`,
@@ -659,6 +735,7 @@ export const en = {
     forgotMac: 'Your Mac will ask for its login password. Then the app lock is turned off, and you can set a new PIN in Settings.',
     forgotReason: 'turn off the app lock of Asset Tracker',
     forgotOther: 'Quit Asset Tracker, then delete the file “lock.json” in its data folder. Your data is not touched.',
+    forgotMacFailed: 'The app lock could not be turned off with your Mac password.',
     forgotGo: 'Use my Mac password',
     forgotDemo: 'Browser demo: clearing this site’s data in the browser removes the lock, and the demo data with it.',
     resetDone: 'App lock turned off. Turn it on again in Settings with a new PIN.',

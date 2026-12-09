@@ -5,6 +5,7 @@
  * what the money was worth when it came in or went out, even if the pound has moved since.
  */
 import { SYP_OLD, SYP_REDENOMINATION } from './catalog';
+import { zeroIfNoise } from './format';
 import type { CashFlow, FlowKind } from './model';
 
 export const INCOME_CATEGORIES = [
@@ -113,20 +114,73 @@ export function inPeriod(date: string, p: Period): boolean {
   return date.slice(0, 4) === p.key;
 }
 
-/** Number of calendar months a period covers, up to `today` (for "per month" averages). */
+/** Date of the oldest entry ("YYYY-MM-DD"), or null without entries. */
+export function firstDate(flows: Pick<CashFlow, 'date'>[]): string | null {
+  return flows.reduce<string | null>((min, f) => (min == null || f.date < min ? f.date : min), null);
+}
+
+/**
+ * Number of calendar months a period covers, up to `today` (for "per month" averages). Months before
+ * the first entry are left out: they were not recorded, which is not the same as nothing coming in.
+ */
 export function monthsInPeriod(p: Period, flows: Pick<CashFlow, 'date'>[], today: string): number {
   if (p.kind === 'month') return 1;
   const thisMonth = monthOf(today);
+  const first = firstDate(flows);
+  let from: string;
+  let to: string;
   if (p.kind === 'year') {
-    if (p.key < thisMonth.slice(0, 4)) return 12;
-    if (p.key > thisMonth.slice(0, 4)) return 1;
-    return Number(thisMonth.slice(5, 7));
+    const start = `${p.key}-01`;
+    const end = `${p.key}-12`;
+    from = first != null && monthOf(first) > start ? monthOf(first) : start;
+    to = thisMonth < end ? thisMonth : end;
+  } else {
+    if (first == null) return 1;
+    from = monthOf(first);
+    to = thisMonth;
   }
-  if (!flows.length) return 1;
-  const first = flows.reduce((min, f) => (f.date < min ? f.date : min), flows[0].date);
-  const [fy, fm] = monthOf(first).split('-').map(Number);
-  const [ty, tm] = thisMonth.split('-').map(Number);
+  const [fy, fm] = from.split('-').map(Number);
+  const [ty, tm] = to.split('-').map(Number);
   return Math.max(1, (ty - fy) * 12 + (tm - fm) + 1);
+}
+
+/**
+ * When recording starts after this day of a month (or of a year's first month), that month or
+ * year was only partly recorded, and comparing with it would only show the part that is missing.
+ * The same day as the emergency fund's PARTIAL_AFTER_DAY (not imported: emergency.ts imports this file).
+ */
+export const COMPARE_RECORDED_BY_DAY = 7;
+
+export interface PreviousPeriod {
+  /** The month or year before. */
+  period: Exclude<Period, { kind: 'all' }>;
+  /**
+   * True while the period shown is still running (this month, this year): only the same days of the
+   * one before count (1–7 November against 1–7 December), not the whole of it.
+   */
+  sameDays: boolean;
+  /** Its entries (only those of the same days when `sameDays`). */
+  flows: CashFlow[];
+}
+
+/**
+ * The period to compare `p` with: the month or the year before it. `flows` are all the entries
+ * shown (any period). null for "all", when the period before has no entries to compare with, or
+ * when recording started after its first week.
+ */
+export function previousPeriod(flows: CashFlow[], p: Period, today: string): PreviousPeriod | null {
+  if (p.kind === 'all') return null;
+  const period: PreviousPeriod['period'] =
+    p.kind === 'month' ? { kind: 'month', key: shiftMonth(p.key, -1) } : { kind: 'year', key: String(Number(p.key) - 1).padStart(4, '0') };
+  // Its first month: "2026-11" for a month, "2025-01" for a year.
+  const firstMonth = period.kind === 'month' ? period.key : `${period.key}-01`;
+  const first = firstDate(flows);
+  if (first == null || first > `${firstMonth}-${String(COMPARE_RECORDED_BY_DAY).padStart(2, '0')}`) return null;
+  const sameDays = inPeriod(today, p);
+  // How far into its period a date is: "07" of a month, "12-07" of a year.
+  const into = (date: string) => date.slice(p.kind === 'month' ? 8 : 5, 10);
+  const list = flows.filter((f) => inPeriod(f.date, period) && (!sameDays || into(f.date) <= into(today)));
+  return list.length ? { period, sameDays, flows: list } : null;
 }
 
 // ---------- filtering ----------
@@ -209,17 +263,51 @@ export function summarizeFlows(flows: CashFlow[]): FlowSummary {
       expenseCount++;
     }
   }
-  const netUsd = incomeUsd - expenseUsd;
+  // Everything that came in went out again: millions at a rate such as 145.7 leave rounding, not money kept.
+  const netUsd = zeroIfNoise(incomeUsd - expenseUsd, Math.max(incomeUsd, expenseUsd));
   return {
     incomeUsd,
     expenseUsd,
     netUsd,
     incomeSyp,
     expenseSyp,
-    netSyp: incomeSyp == null || expenseSyp == null ? null : incomeSyp - expenseSyp,
+    netSyp: incomeSyp == null || expenseSyp == null ? null : zeroIfNoise(incomeSyp - expenseSyp, Math.max(incomeSyp, expenseSyp)),
     savingsRate: incomeUsd > 0 ? netUsd / incomeUsd : null,
     incomeCount,
     expenseCount,
+  };
+}
+
+export interface PeriodChange {
+  /** Change in income as a share of the period before (0.12 = 12% more); null when it had no income. */
+  income: number | null;
+  /** Change in expenses, the same way. */
+  expense: number | null;
+  /** What was kept (net) minus what was kept in the period before, in `netCurrency`. */
+  net: number;
+  netCurrency: 'USD' | 'SYP';
+}
+
+/** Change from `before` to `now` as a share of `before`, or null when there was nothing before. */
+const changeShare = (now: number, before: number): number | null => (before > 0 ? (now - before) / before : null);
+
+/**
+ * How a period compares with the one before (see {@link previousPeriod}). Like the tiles, each
+ * figure is worked out in pounds when they are the main currency and both periods have them.
+ */
+export function periodChange(now: FlowSummary, before: FlowSummary, main: 'USD' | 'SYP'): PeriodChange {
+  const pick = (usd: [number, number], syp: [number | null, number | null]): [number, number, 'USD' | 'SYP'] =>
+    main === 'SYP' && syp[0] != null && syp[1] != null ? [syp[0], syp[1], 'SYP'] : [usd[0], usd[1], 'USD'];
+  const [incomeNow, incomeBefore] = pick([now.incomeUsd, before.incomeUsd], [now.incomeSyp, before.incomeSyp]);
+  const [expenseNow, expenseBefore] = pick([now.expenseUsd, before.expenseUsd], [now.expenseSyp, before.expenseSyp]);
+  const [netNow, netBefore, netCurrency] = pick([now.netUsd, before.netUsd], [now.netSyp, before.netSyp]);
+  // The same money kept twice can differ by the rounding of the millions it was worked out from.
+  const sums = netCurrency === 'SYP' ? [now.incomeSyp, now.expenseSyp, before.incomeSyp, before.expenseSyp] : [now.incomeUsd, now.expenseUsd, before.incomeUsd, before.expenseUsd];
+  return {
+    income: changeShare(incomeNow, incomeBefore),
+    expense: changeShare(expenseNow, expenseBefore),
+    net: zeroIfNoise(netNow - netBefore, Math.max(...sums.map((v) => v ?? 0))),
+    netCurrency,
   };
 }
 
@@ -290,7 +378,7 @@ export function monthlySeries(flows: CashFlow[], endMonth: string, count = 12): 
       p.expenseSyp = p.expenseSyp == null || syp == null ? null : p.expenseSyp + syp;
     }
   }
-  for (const p of points) p.netUsd = p.incomeUsd - p.expenseUsd;
+  for (const p of points) p.netUsd = zeroIfNoise(p.incomeUsd - p.expenseUsd, Math.max(p.incomeUsd, p.expenseUsd));
   return points;
 }
 

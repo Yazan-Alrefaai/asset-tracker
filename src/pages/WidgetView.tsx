@@ -8,8 +8,9 @@ import { useT } from '../i18n';
 import { computeHolding, summarize } from '../lib/calc/portfolio';
 import { isTauri } from '../lib/platform';
 import { portfolioName, useHoldings, useMarket } from '../state/derived';
+import { setPrivacy } from '../state/privacy';
 import { PRICE_GROUPS, useStore } from '../state/store';
-import { readWidgetConfig, saveWidgetConfig, widgetLabel, type WidgetKind } from '../state/widgets';
+import { readWidgetConfig, saveOwnWidget, type WidgetKind } from '../state/widgets';
 
 async function currentWindow() {
   const { getCurrentWindow } = await import('@tauri-apps/api/window');
@@ -147,10 +148,10 @@ export function WidgetView({ kind, refId }: { kind: WidgetKind; refId: number })
           const scale = await win.scaleFactor();
           const pos = (await win.outerPosition()).toLogical(scale);
           const size = (await win.innerSize()).toLogical(scale);
-          const cur = (await readWidgetConfig(win.label)) ?? { label: win.label, kind, ref: refId, open: true, onTop: true };
-          await saveWidgetConfig({
-            ...cur,
+          const cur = await readWidgetConfig(win.label);
+          await saveOwnWidget({
             open: true,
+            onTop: cur?.onTop ?? true,
             x: Math.round(pos.x),
             y: Math.round(pos.y),
             w: Math.round(size.width),
@@ -164,7 +165,7 @@ export function WidgetView({ kind, refId }: { kind: WidgetKind; refId: number })
       clearTimeout(timer);
       stops.forEach((s) => s());
     };
-  }, [kind, refId, t.appName]);
+  }, [t.appName]);
 
   async function togglePin() {
     const win = await currentWindow();
@@ -172,14 +173,18 @@ export function WidgetView({ kind, refId }: { kind: WidgetKind; refId: number })
     await win.setAlwaysOnTop(next);
     setOnTop(next);
     const cur = await readWidgetConfig(win.label);
-    if (cur) await saveWidgetConfig({ ...cur, onTop: next });
+    if (cur) await saveOwnWidget({ ...cur, onTop: next });
   }
 
   async function close() {
     if (!isTauri) return window.close();
     const win = await currentWindow();
-    const cur = (await readWidgetConfig(win.label)) ?? { label: widgetLabel(kind, refId), kind, ref: refId, open: false, onTop };
-    await saveWidgetConfig({ ...cur, open: false });
+    try {
+      const cur = await readWidgetConfig(win.label);
+      await saveOwnWidget({ ...(cur ?? { onTop }), open: false });
+    } catch {
+      /* Close anyway: at worst the widget opens again with the app next time. */
+    }
     await win.close();
   }
 
@@ -206,7 +211,7 @@ export function WidgetView({ kind, refId }: { kind: WidgetKind; refId: number })
         <img src="/app-icon.svg" alt="" className="h-4 w-4" />
         <span className="flex-1 truncate ps-1 text-xs font-semibold text-ink-2">{title}</span>
         {!locked && (
-          <WidgetButton label={privacy ? t.common.showNumbers : t.common.hideNumbers} onClick={() => useStore.setState({ privacy: !privacy })}>
+          <WidgetButton label={privacy ? t.common.showNumbers : t.common.hideNumbers} onClick={() => setPrivacy(!privacy)}>
             {privacy ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
           </WidgetButton>
         )}

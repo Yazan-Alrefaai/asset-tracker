@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AssetForm } from '../components/AssetForm';
 import { AssetIcon } from '../components/AssetIcon';
 import { assetDetails, unitLabel } from '../components/assetText';
+import { BreakEvenCard } from '../components/BreakEven';
 import { PrivacyToggle } from '../components/Layout';
 import { PriceHistoryCard } from '../components/PriceHistory';
 import { Dual, Pnl, useFmt } from '../components/Money';
@@ -64,6 +65,8 @@ export function AssetPage({ id, action }: { id: number; action?: 'buy' }) {
   const portfolio = portfolios.find((p) => p.id === asset.portfolioId);
   const sypFirst = f.main === 'SYP';
   const vsAvgSyp = sypFirst && vsAvg.pnlSyp != null;
+  // Coloured by the amount shown, as it reads: float noise shows "$0.00" and stays plain.
+  const vsAvgSign = f.sign(vsAvgSyp ? vsAvg.pnlSyp : vsAvg.pnlUsd, vsAvgSyp ? 'SYP' : 'USD');
   const perUnit = (usd: number | null, syp: number | null, priv: boolean) =>
     sypFirst && syp != null
       ? priv
@@ -168,14 +171,15 @@ export function AssetPage({ id, action }: { id: number; action?: 'buy' }) {
 
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
         <span>
-          {t.asset.priceSource}: <span className="tnum text-ink-2">{perUnit(h.unit.usd, h.unit.syp, false)}</span> / {unit}
+          {/* A price you set yourself is your own valuation (for one house, its whole value): hidden like amounts. */}
+          {t.asset.priceSource}: <span className="tnum text-ink-2">{perUnit(h.unit.usd, h.unit.syp, h.unit.basis === 'manual')}</span> / {unit}
         </span>
         <Badge tone={h.unit.basis === 'none' ? 'warn' : h.unit.basis === 'manual' ? 'accent' : 'neutral'}>{t.basis[h.unit.basis]}</Badge>
         {q && h.unit.basis !== 'manual' && <span>{t.common.updated(f.ago(q.asOf ?? q.fetchedAt))}</span>}
         {h.quantity > 0 && vsAvg.pnlUsd != null && (
           <span>
             ·{' '}
-            <span className={cx('tnum font-medium', vsAvg.pnlUsd > 0 ? 'text-pos' : vsAvg.pnlUsd < 0 ? 'text-neg' : 'text-ink-2')}>
+            <span className={cx('tnum font-medium', vsAvgSign > 0 ? 'text-pos' : vsAvgSign < 0 ? 'text-neg' : 'text-ink-2')}>
               {f.money(vsAvgSyp ? vsAvg.pnlSyp : vsAvg.pnlUsd, vsAvgSyp ? 'SYP' : 'USD', { sign: true })}
             </span>{' '}
             / {unit} {t.asset.vsAvgCost} ({f.pct(vsAvgSyp ? vsAvg.pctSyp : vsAvg.pctUsd)})
@@ -187,6 +191,8 @@ export function AssetPage({ id, action }: { id: number; action?: 'buy' }) {
           </span>
         )}
       </div>
+
+      <BreakEvenCard asset={asset} txs={txs} unit={unit} />
 
       <PriceHistoryCard asset={asset} holding={h} unit={unit} />
 
@@ -241,7 +247,7 @@ export function AssetPage({ id, action }: { id: number; action?: 'buy' }) {
                         {x.sypRate != null ? <div>{f.num(x.sypRate, 2, 2)} SYP</div> : x.currency === 'USD' ? '—' : null}
                       </td>
                       <td className="px-3 py-2.5 text-end">
-                        {o ? <Pnl usd={o.pnlUsd} syp={o.pnlSyp} pctUsd={o.pctUsd} pctSyp={o.pctSyp} size="sm" /> : '—'}
+                        {o ? <Pnl usd={o.pnlUsd} syp={o.pnlSyp} pctUsd={o.pctUsd} pctSyp={o.pctSyp} size="sm" align="end" /> : '—'}
                       </td>
                       <td className="py-2.5 pe-5 ps-3">
                         <div className="flex justify-end gap-1">

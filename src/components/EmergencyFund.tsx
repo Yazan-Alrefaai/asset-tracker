@@ -9,7 +9,7 @@ import { saveSettings } from '../state/actions';
 import { portfolioName, useHoldings, useMarket } from '../state/derived';
 import { errorText, toast, useStore } from '../state/store';
 import { useFmt } from './Money';
-import { Button, Field, Modal, NumberInput, Segmented, cx } from './ui';
+import { Button, Field, Modal, NumberInput, Segmented, cx, useFormError } from './ui';
 
 /** How many months of spending the cash in the portfolio shown would cover, against a goal. */
 export function EmergencyCard() {
@@ -134,7 +134,7 @@ export function EmergencyForm({ onClose }: { onClose: () => void }) {
   const [source, setSource] = useState<'expenses' | 'own'>(s.emergencyMonthly != null ? 'own' : 'expenses');
   const [amountStr, setAmountStr] = useState(toInput(s.emergencyMonthly));
   const [currency, setCurrency] = useState<'USD' | 'SYP'>(s.emergencyCurrency);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError, fieldsRef] = useFormError();
   const [saving, setSaving] = useState(false);
 
   async function save(monthly: number | null) {
@@ -171,7 +171,7 @@ export function EmergencyForm({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      <div className="space-y-4">
+      <div ref={fieldsRef} className="space-y-4">
         <Field label={t.emergency.target}>
           {() => (
             <Segmented
@@ -197,7 +197,8 @@ export function EmergencyForm({ onClose }: { onClose: () => void }) {
           )}
         </Field>
         {source === 'own' && (
-          <div className="flex flex-wrap items-end gap-4">
+          <div className="flex flex-wrap items-start gap-4">
+            {/* Lined up by their tops: a "Read as" or error line under the amount must not push the currency switch down. */}
             <Field label={t.emergency.amount} error={error} className="min-w-[200px] flex-1">
               {(id) => (
                 <NumberInput

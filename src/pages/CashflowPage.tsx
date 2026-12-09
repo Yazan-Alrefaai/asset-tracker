@@ -10,9 +10,9 @@ import { categoryLabel } from '../components/flowText';
 import { PageHeader, PrivacyToggle } from '../components/Layout';
 import { Dual, Pnl, useFmt } from '../components/Money';
 import { Badge, Button, Card, ConfirmModal, EmptyState, IconButton, Segmented, Select, Switch, TextInput, cx } from '../components/ui';
-import { useT } from '../i18n';
+import { useT, type Messages } from '../i18n';
 import { cashflowsCsv } from '../lib/backup';
-import { budgetStatus, daysLeftInMonth } from '../lib/budget';
+import { budgetPace, budgetStatus, daysLeftInMonth, upcomingRepeating } from '../lib/budget';
 import {
   byCategory,
   filterFlows,
@@ -24,17 +24,21 @@ import {
   monthsInPeriod,
   monthsWithData,
   parsePeriod,
+  periodChange,
   periodToString,
+  previousPeriod,
   shiftMonth,
   sortNewestFirst,
   summarizeFlows,
   yearsWithData,
   type CategorySlice,
   type Period,
+  type PreviousPeriod,
 } from '../lib/cashflow';
 import { todayLocal } from '../lib/dates';
-import { fmtMonth, fmtPct } from '../lib/format';
+import { fmtMonth, fmtPct, fmtShortDate } from '../lib/format';
 import type { CashFlow, FlowKind, Recurring } from '../lib/model';
+import type { Language } from '../lib/settings';
 import { nextDate } from '../lib/recurring';
 import { removeRecurring, toggleRecurring } from '../state/recurring';
 import { removeCashFlow } from '../state/actions';
@@ -45,14 +49,33 @@ import { PortfolioFilter } from './Dashboard';
 
 const PAGE = 100;
 
-function Tile({ label, children, footer }: { label: string; children: React.ReactNode; footer?: React.ReactNode }) {
+function Tile({
+  label,
+  children,
+  footer,
+  compare,
+}: {
+  label: string;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+  /** How it compares with the period before. */
+  compare?: React.ReactNode;
+}) {
   return (
     <div className="rounded-xl border border-line bg-surface p-5 shadow-card">
       <p className="text-[13px] text-ink-2">{label}</p>
       <div className="mt-2">{children}</div>
       {footer && <p className="mt-2 text-xs text-muted">{footer}</p>}
+      {compare && <p className={cx(footer ? 'mt-1' : 'mt-2', 'text-xs text-muted')}>{compare}</p>}
     </div>
   );
+}
+
+/** "+12.0% vs November 2026": a figure next to the same figure of the period before. */
+function vsBefore(t: Messages, lang: Language, before: PreviousPeriod, change: string): string {
+  return before.period.kind === 'month'
+    ? t.cashflow.vsMonth(change, fmtMonth(before.period.key, lang), before.sameDays)
+    : t.cashflow.vsYear(change, before.period.key, before.sameDays);
 }
 
 function BudgetCard({ month, onEdit }: { month: string; onEdit: () => void }) {
@@ -61,6 +84,7 @@ function BudgetCard({ month, onEdit }: { month: string; onEdit: () => void }) {
   const m = useMarket();
   const s = useStore((st) => st.settings);
   const flows = useStore((st) => st.cashflows);
+  const rules = useStore((st) => st.recurring);
   const portfolios = useStore((st) => st.portfolios);
   const status = useMemo(
     () => budgetStatus(flows, month, { limit: s.budgetMonthly, currency: s.budgetCurrency, portfolioId: s.budgetPortfolio }, m.sypBuy),
@@ -69,6 +93,12 @@ function BudgetCard({ month, onEdit }: { month: string; onEdit: () => void }) {
   if (!status) return null;
   const today = todayLocal();
   const isThisMonth = month === monthOf(today);
+  // Only while the month is running and something is left: once over, the line above says so.
+  // Repeating expenses still to come this month are set aside first (rent due on the 25th is already spoken for).
+  const pace =
+    status.remaining > 0
+      ? budgetPace(status, today, upcomingRepeating(rules, today, { currency: status.currency, portfolioId: s.budgetPortfolio }, m))
+      : null;
   const tone = status.level === 100 ? 'bg-neg' : status.level === 80 ? 'bg-warn' : 'bg-accent';
   const scope =
     s.budgetPortfolio == null ? t.common.allPortfolios : portfolioName(portfolios.find((p) => p.id === s.budgetPortfolio), t);
@@ -110,6 +140,21 @@ function BudgetCard({ month, onEdit }: { month: string; onEdit: () => void }) {
         </span>
         {isThisMonth && <span className="text-muted">{t.budget.daysLeft(daysLeftInMonth(today))}</span>}
       </div>
+      {pace && (
+        <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-2">
+          <span>
+            {pace.daysLeft === 1
+              ? t.budget.perDayToday(f.money(pace.perDay, status.currency))
+              : t.budget.perDay(f.money(pace.perDay, status.currency), fmtShortDate(pace.lastDay, f.lang))}
+          </span>
+          {pace.projected != null && (
+            <span className={cx(pace.projected > status.limit && 'text-warn')} title={t.budget.paceHint}>
+              {t.budget.pace(f.money(pace.projected, status.currency), f.money(status.limit, status.currency))}
+            </span>
+          )}
+          {pace.upcoming > 0 && <span className="text-muted">{t.budget.upcoming(f.money(pace.upcoming, status.currency))}</span>}
+        </div>
+      )}
     </div>
   );
 }
@@ -399,6 +444,15 @@ export function CashflowPage() {
     period.kind === 'month' || (usd === 0 && !syp)
       ? undefined
       : t.cashflow.perMonth(f.main === 'SYP' && syp != null ? f.money(syp / months, 'SYP') : f.money(usd / months, 'USD'));
+
+  const before = useMemo(() => previousPeriod(inPortfolio, period, today), [inPortfolio, period, today]);
+  const change = useMemo(() => (before ? periodChange(summary, summarizeFlows(before.flows), f.main) : null), [before, summary, f.main]);
+  const vs = (v: string) => (before ? vsBefore(t, f.lang, before, v) : undefined);
+  const pctVs = (v: number | null | undefined) => {
+    if (v == null) return undefined;
+    // Masked with the numbers, like the share of the budget used.
+    return vs(f.privacy ? '•••' : fmtPct(v, f.lang));
+  };
   const sypMissing = summary.netSyp == null;
   const defaultPortfolioId = portfolioFilter === 'all' ? undefined : portfolioFilter;
 
@@ -485,14 +539,15 @@ export function CashflowPage() {
       </div>
 
       <div className="grid grid-cols-3 gap-4">
-        <Tile label={t.cashflow.incomeTotal} footer={perMonth(summary.incomeUsd, summary.incomeSyp)}>
+        <Tile label={t.cashflow.incomeTotal} footer={perMonth(summary.incomeUsd, summary.incomeSyp)} compare={pctVs(change?.income)}>
           <Dual usd={summary.incomeUsd} syp={summary.incomeSyp} size="lg" />
         </Tile>
-        <Tile label={t.cashflow.expenseTotal} footer={perMonth(summary.expenseUsd, summary.expenseSyp)}>
+        <Tile label={t.cashflow.expenseTotal} footer={perMonth(summary.expenseUsd, summary.expenseSyp)} compare={pctVs(change?.expense)}>
           <Dual usd={summary.expenseUsd} syp={summary.expenseSyp} size="lg" />
         </Tile>
         <Tile
           label={t.cashflow.net}
+          compare={change ? vs(f.money(change.net, change.netCurrency, { sign: true })) : undefined}
           footer={
             savings == null || f.privacy
               ? undefined
@@ -553,6 +608,7 @@ export function CashflowPage() {
             </div>
             <Segmented
               size="sm"
+              aria-label={t.cashflow.show}
               value={kindFilter}
               onChange={(v) => {
                 setKindFilter(v);

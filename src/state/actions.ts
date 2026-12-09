@@ -1,5 +1,6 @@
 import { buildMarket } from '../lib/calc/market';
 import { computeHolding, summarize, type Holding } from '../lib/calc/portfolio';
+import { forgetDeletedIds } from '../lib/cleanup';
 import { DAY_CHECK_MS, dailyOnce, startTicker } from '../lib/daily';
 import { todayLocal } from '../lib/dates';
 import { getDb } from '../lib/db';
@@ -15,12 +16,13 @@ import { runRecurring } from './recurring';
 import { groupTxs } from './derived';
 import { initLock, startAutoLock } from './lock';
 import { refreshPrices, startPriceEngine } from './prices';
+import { initPrivacy } from './privacy';
 import { errorText, type PriceGroup, toast, toastUndo, useStore } from './store';
 import { RESTORED_KEY, restoreSafetyStamp } from './files';
 import { MESSAGES } from '../i18n';
 import { announceChange, onChange, onTrayRefresh } from './sync';
 import { watchTray } from './tray';
-import { reopenWidgets } from './widgets';
+import { forgetDeletedWidgets, reopenWidgets } from './widgets';
 
 let booting: Promise<void> | null = null;
 
@@ -76,6 +78,7 @@ async function backupBeforeUpgrade(): Promise<void> {
 
 async function doBoot(): Promise<void> {
   try {
+    await initPrivacy();
     await initLock(true);
     startAutoLock();
     await backupBeforeUpgrade();
@@ -89,6 +92,8 @@ async function doBoot(): Promise<void> {
     useStore.setState({ settings, ready: true });
     writeUiCache(settings);
     sayWhatWasRestored();
+    // Older versions left settings pointing at deleted portfolios and assets (best effort, never blocks the start).
+    void forgetDeletedInSettings().catch(() => {});
     startPriceEngine(afterPrices);
     scheduleAlertCheck(3000);
     void checkBudget();
@@ -101,7 +106,7 @@ async function doBoot(): Promise<void> {
     watchTray();
     void syncKeepInTray(settings.keepInTray);
     void onTrayRefresh(() => refreshPrices());
-    void reopenWidgets();
+    void reopenWidgets(useStore.getState());
   } catch (e) {
     useStore.setState({ bootError: errorText(e) });
   }
@@ -121,6 +126,8 @@ function sayWhatWasRestored(): void {
 
 async function doBootWidget(): Promise<void> {
   try {
+    // Before anything is drawn, so a widget never shows numbers that are hidden in the other windows.
+    await initPrivacy();
     await initLock(false);
     const all = await loadEverything();
     useStore.setState({ settings: parseSettings(all.settingsRows), ready: true });
@@ -191,6 +198,10 @@ export async function addPortfolio(p: Omit<Portfolio, 'id' | 'sortOrder'>): Prom
   const sortOrder = Math.max(-1, ...useStore.getState().portfolios.map((x) => x.sortOrder)) + 1;
   const id = await repo.insertPortfolio(await getDb(), { ...p, sortOrder });
   await reloadData();
+  // Zakat keeps a list of the portfolios it counts once one was left out. A new portfolio is counted too,
+  // like every portfolio by default, instead of being silently left out.
+  const zakat = useStore.getState().settings.zakatPortfolios;
+  if (zakat && !zakat.includes(id)) await saveSettings({ zakatPortfolios: [...zakat, id] });
   return id;
 }
 
@@ -199,11 +210,30 @@ export async function editPortfolio(p: Portfolio): Promise<void> {
   await reloadData();
 }
 
+/** Deletes the portfolio with everything in it: assets, buys and sells, income & expenses, repeating entries. */
 export async function removePortfolio(id: number): Promise<void> {
   await repo.deletePortfolio(await getDb(), id);
   const st = useStore.getState();
   if (st.portfolioFilter === id) useStore.setState({ portfolioFilter: 'all' });
   await reloadData();
+  await forgetDeleted();
+}
+
+/** Settings that point at a deleted portfolio or asset let go of it (see forgetDeletedIds). */
+async function forgetDeletedInSettings(): Promise<void> {
+  const st = useStore.getState();
+  const patch = forgetDeletedIds(st.settings, st);
+  if (patch) await saveSettings(patch);
+}
+
+/**
+ * After a delete, or a JSON import that replaced the portfolios and assets: the budget, zakat choices and
+ * pop-out widgets let go of what is gone. SQLite gives its id to the next new portfolio or asset, which
+ * would otherwise silently inherit them.
+ */
+export async function forgetDeleted(): Promise<void> {
+  await forgetDeletedInSettings();
+  await forgetDeletedWidgets(useStore.getState());
 }
 
 // ---------- assets & transactions ----------
@@ -230,6 +260,7 @@ export async function editAsset(id: number, a: NewAsset): Promise<void> {
 export async function removeAsset(id: number): Promise<void> {
   await repo.deleteAsset(await getDb(), id);
   await reloadData();
+  await forgetDeleted();
 }
 
 export async function addTx(t: NewTx): Promise<void> {
@@ -248,10 +279,15 @@ export async function removeTx(id: number): Promise<void> {
   await reloadData();
   if (!tx) return;
   const t = MESSAGES[useStore.getState().settings.language];
-  toastUndo(t.common.deletedTx, t.common.undo, async () => {
-    await repo.reinsertTx(await getDb(), tx);
-    await reloadData();
-  });
+  toastUndo(
+    t.common.deletedTx,
+    t.common.undo,
+    async () => {
+      await repo.reinsertTx(await getDb(), tx);
+      await reloadData();
+    },
+    t.common.undoFailed,
+  );
 }
 
 // ---------- income & expenses ----------
@@ -263,21 +299,29 @@ export async function addCashFlow(f: NewCashFlow): Promise<number> {
   return id;
 }
 
-/** Adds imported entries in one transaction, with Undo that removes exactly those entries. */
+/**
+ * Adds imported entries in one transaction, with Undo that removes exactly those entries: an imported entry
+ * deleted in the meantime may have passed its id to a new entry, which Undo leaves alone.
+ */
 export async function importCashFlows(add: NewCashFlow[]): Promise<number> {
   if (!add.length) return 0;
   const db = await getDb();
   const [{ maxId }] = await db.select<{ maxId: number }>('SELECT COALESCE(MAX(id), 0) AS maxId FROM cashflows');
   await db.batch(add.map(repo.cashFlowInsert));
-  const ids = (await db.select<{ id: number }>('SELECT id FROM cashflows WHERE id > ? ORDER BY id LIMIT ?', [maxId, add.length])).map((r) => r.id);
+  const rows = (await db.select('SELECT * FROM cashflows WHERE id > ? ORDER BY id LIMIT ?', [maxId, add.length])).map(repo.toCashFlow);
   await reloadData();
   if (add.some((f) => f.kind === 'expense')) void checkBudget();
   const t = MESSAGES[useStore.getState().settings.language];
-  toastUndo(t.importFlows.added(ids.length), t.common.undo, async () => {
-    await db.batch(ids.map((id) => ({ sql: 'DELETE FROM cashflows WHERE id = ?', params: [id] })));
-    await reloadData();
-  });
-  return ids.length;
+  toastUndo(
+    t.importFlows.added(rows.length),
+    t.common.undo,
+    async () => {
+      await db.batch(rows.map(repo.cashFlowDeleteIfSame));
+      await reloadData();
+    },
+    t.common.undoFailed,
+  );
+  return rows.length;
 }
 
 export async function editCashFlow(id: number, f: NewCashFlow): Promise<void> {
@@ -292,10 +336,15 @@ export async function removeCashFlow(id: number): Promise<void> {
   await reloadData();
   if (!flow) return;
   const t = MESSAGES[useStore.getState().settings.language];
-  toastUndo(t.common.deletedEntry, t.common.undo, async () => {
-    await repo.reinsertCashFlow(await getDb(), flow);
-    await reloadData();
-  });
+  toastUndo(
+    t.common.deletedEntry,
+    t.common.undo,
+    async () => {
+      await repo.reinsertCashFlow(await getDb(), flow);
+      await reloadData();
+    },
+    t.common.undoFailed,
+  );
 }
 
 // ---------- daily value history ----------

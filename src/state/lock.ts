@@ -7,6 +7,7 @@ import {
   asLockError,
   FREE_TRIES,
   idleTooLong,
+  MAX_WAIT_SECONDS,
   NO_LOCK,
   normalizePin,
   validPin,
@@ -96,15 +97,29 @@ function setDemoLocked(on: boolean): void {
   localStorage.setItem(LOCKED_KEY, on ? '1' : '0');
 }
 
+/**
+ * A wait is never longer than the longest one. One that ends further away means the clock was set back
+ * during it: it then ends that long from now, and is saved like that so every later look agrees
+ * (lock.rs does the same).
+ */
+function clampWait(s: Saved): Saved {
+  const latest = Date.now() + MAX_WAIT_SECONDS * 1000;
+  if (s.waitUntil <= latest) return s;
+  const next = { ...s, waitUntil: latest };
+  writeSaved(next);
+  return next;
+}
+
 function demoStatus(): LockStatus {
-  const s = readSaved();
-  if (!s) return { ...NO_LOCK };
+  const saved = readSaved();
+  if (!saved) return { ...NO_LOCK };
+  const s = clampWait(saved);
   return {
     enabled: true,
     locked: demoLocked(),
     biometric: false,
     biometricAvailable: false,
-    waitSeconds: Math.min(300, Math.max(0, Math.ceil((s.waitUntil - Date.now()) / 1000))),
+    waitSeconds: Math.min(MAX_WAIT_SECONDS, Math.max(0, Math.ceil((s.waitUntil - Date.now()) / 1000))),
     triesLeft: s.failures >= FREE_TRIES ? 1 : FREE_TRIES - s.failures,
   };
 }
@@ -112,10 +127,11 @@ function demoStatus(): LockStatus {
 const fail = (code: LockError['code'], more: Partial<LockError> = {}): LockError => ({ code, waitSeconds: 0, triesLeft: 0, ...more });
 
 async function demoCheck(pin: string): Promise<void> {
-  const s = readSaved();
-  if (!s) throw fail('not-enabled');
+  const saved = readSaved();
+  if (!saved) throw fail('not-enabled');
+  const s = clampWait(saved);
   const wait = Math.ceil((s.waitUntil - Date.now()) / 1000);
-  if (wait > 0) throw fail('wait', { waitSeconds: Math.min(wait, 300) });
+  if (wait > 0) throw fail('wait', { waitSeconds: Math.min(wait, MAX_WAIT_SECONDS) });
   const p = normalizePin(pin);
   if (validPin(p) && (await derive(p, unb64(s.salt))) === s.hash) {
     writeSaved({ ...s, failures: 0, waitUntil: 0 });
@@ -265,17 +281,32 @@ export async function forgotPin(reason: string): Promise<LockStatus> {
 }
 
 /**
+ * The L of Cmd/Ctrl+L: the letter L on any Latin layout, wherever it sits, and the key in L's place on
+ * layouts that type another script there (with the Arabic layout, Ctrl+L arrives as "م" on Windows).
+ */
+const isLockKey = (e: KeyboardEvent) => e.key.toLowerCase() === 'l' || (e.code === 'KeyL' && !/^[a-z]$/i.test(e.key));
+
+/**
  * Main window: locks after the chosen minutes without use (checked against the clock, so it also
  * works after the computer slept), and on Cmd/Ctrl+L. Returns a function that stops watching.
  */
 export function startAutoLock(): () => void {
-  const touch = () => {
+  // WebKit (the Mac app) also sends a pointer move when the page changes under a pointer that has not
+  // moved, for example on going to another page. Nobody is using the app then, and counting it would
+  // lock the app later than chosen: only a move to another spot counts.
+  let pointer = '';
+  const touch = (e: Event) => {
+    if (e.type === 'pointermove') {
+      const { screenX, screenY } = e as MouseEvent;
+      if (`${screenX},${screenY}` === pointer) return;
+      pointer = `${screenX},${screenY}`;
+    }
     lastActivity = Date.now();
   };
   const events = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'] as const;
   for (const e of events) window.addEventListener(e, touch, { passive: true, capture: true });
   const onKey = (e: KeyboardEvent) => {
-    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && isLockKey(e)) {
       const lock = useStore.getState().lock;
       if (lock?.enabled && !lock.locked) {
         e.preventDefault();

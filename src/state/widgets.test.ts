@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseHash } from './router';
-import { parseWidgetConfig, widgetHash, widgetLabel } from './widgets';
+import { parseWidgetConfig, widgetHash, widgetLabel, widgetTargetExists } from './widgets';
 
 describe('widget windows', () => {
   it('gives each widget a stable window label and address', () => {
@@ -41,5 +41,15 @@ describe('widget windows', () => {
     expect(parseWidgetConfig('not json')).toBeNull();
     expect(parseWidgetConfig(JSON.stringify({ label: 'main', kind: 'total' }))).toBeNull();
     expect(parseWidgetConfig(JSON.stringify({ label: 'widget-x', kind: 'other' }))).toBeNull();
+  });
+
+  it('knows when the portfolio or asset a widget shows was deleted', () => {
+    const now = { portfolios: [{ id: 1 }], assets: [{ id: 7 }] };
+    expect(widgetTargetExists({ kind: 'total', ref: 0 }, now)).toBe(true); // all portfolios
+    expect(widgetTargetExists({ kind: 'total', ref: 1 }, now)).toBe(true);
+    expect(widgetTargetExists({ kind: 'total', ref: 2 }, now)).toBe(false);
+    expect(widgetTargetExists({ kind: 'asset', ref: 7 }, now)).toBe(true);
+    expect(widgetTargetExists({ kind: 'asset', ref: 8 }, now)).toBe(false);
+    expect(widgetTargetExists({ kind: 'prices', ref: 0 }, now)).toBe(true);
   });
 });

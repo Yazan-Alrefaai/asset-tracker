@@ -52,9 +52,10 @@ export interface ZakatResult {
   totalUsd: number;
   totalSyp: number | null;
   debtsUsd: number | null;
-  netUsd: number;
+  /** null while the debts are in a currency with no rate yet, so they cannot be taken off. */
+  netUsd: number | null;
   netSyp: number | null;
-  /** null when the nisab is unknown (no metal prices yet). */
+  /** null when unknown: no metal prices for the nisab yet, or debts that cannot be taken off yet. */
   reachesNisab: boolean | null;
   dueUsd: number;
   dueSyp: number | null;
@@ -135,12 +136,20 @@ export function computeZakat(holdings: Holding[], m: Market, o: ZakatOptions): Z
 
   const rate = usdPerUnit(m, o.debtsCurrency);
   const debtsUsd = o.debts > 0 ? (rate == null ? null : o.debts * rate) : 0;
-  const netUsd = Math.max(0, totalUsd - (debtsUsd ?? 0));
-  const netSyp = totalSyp == null ? null : Math.max(0, totalSyp - (usdToSyp(m, debtsUsd ?? 0) ?? 0));
-  const reachesNisab = nisabUsd == null ? null : netUsd >= nisabUsd && netUsd > 0;
+  // Debts in pounds come off the pound total as they are: a trip through dollars would lose the spread.
+  const debtsSyp = o.debts > 0 ? (o.debtsCurrency === 'SYP' ? o.debts : usdToSyp(m, debtsUsd)) : 0;
+  // Debts with no rate yet leave the net unknown, rather than zakat being worked out on the whole wealth.
+  const netUsd = debtsUsd == null ? null : Math.max(0, totalUsd - debtsUsd);
+  const netSyp = totalSyp == null || debtsSyp == null || netUsd == null ? null : Math.max(0, totalSyp - debtsSyp);
+  let reachesNisab: boolean | null = null;
+  if (nisabUsd != null) {
+    if (netUsd != null) reachesNisab = netUsd >= nisabUsd && netUsd > 0;
+    // Debts only lower the wealth: below the nisab before them is below it after them too.
+    else if (totalUsd < nisabUsd || totalUsd <= 0) reachesNisab = false;
+  }
   const due = reachesNisab === true;
   // Debts lower the zakat, so they lower the part given in kind by the same share.
-  const share = due && totalUsd > 0 ? netUsd / totalUsd : 0;
+  const share = due && totalUsd > 0 ? (netUsd ?? 0) / totalUsd : 0;
 
   return {
     rows,
@@ -152,7 +161,7 @@ export function computeZakat(holdings: Holding[], m: Market, o: ZakatOptions): Z
     netUsd,
     netSyp,
     reachesNisab,
-    dueUsd: due ? netUsd * ZAKAT_RATE : 0,
+    dueUsd: due && netUsd != null ? netUsd * ZAKAT_RATE : 0,
     dueSyp: due && netSyp != null ? netSyp * ZAKAT_RATE : due ? null : 0,
     goldGramsDue: goldGrams * ZAKAT_RATE * share,
     silverGramsDue: silverGrams * ZAKAT_RATE * share,

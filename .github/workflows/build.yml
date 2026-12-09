@@ -30,16 +30,37 @@ jobs:
           node-version: lts/*
           cache: npm
 
+      # A tag must name the version the app reports, or the release would hold installers that say
+      # another one. (A unit test keeps package.json, tauri.conf.json and Cargo.toml on one version.)
+      - name: Check the tag matches the app version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the app version $version in package.json."
+            exit 1
+          fi
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust-targets }}
+          components: clippy
 
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
 
       - run: npm ci
+      - run: npm run typecheck
       - run: npm test
+
+      # The Rust checks from ci.yml, on the system each installer is for (some code is built only for
+      # Windows), with the web files built first for tauri::generate_context!. --locked stops the release
+      # when Cargo.lock does not match Cargo.toml, so the installers use the crate versions in the repo.
+      - run: npm run build
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
 
       - uses: tauri-apps/tauri-action@v0
         env:

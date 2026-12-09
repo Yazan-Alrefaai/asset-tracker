@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, parseSettings } from './settings';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MESSAGES } from '../i18n';
+import { cleanSettings, DEFAULT_SETTINGS, LANGUAGES, parseSettings, readUiCache } from './settings';
 
 const row = (key: string, value: unknown) => ({ key, value: JSON.stringify(value) });
 
@@ -91,6 +92,89 @@ describe('emergency fund settings', () => {
         { key: 'emergencyCurrency', value: currency },
       ]);
       expect(bad).toMatchObject({ emergencyMonths: 6, emergencyMonthly: null, emergencyCurrency: 'USD' });
+    }
+  });
+});
+
+describe('settings this version cannot use (a hand-edited backup, or one from a newer app)', () => {
+  it('drops a language the app has no text for, so the window cannot go blank', () => {
+    for (const language of ['fr', 'AR', 'constructor', 'toString', '', 5, null]) {
+      expect(LANGUAGES, JSON.stringify(language)).toContain(parseSettings([row('language', language)]).language);
+    }
+  });
+
+  it('drops words it does not know and numbers it cannot use, and keeps the defaults', () => {
+    const s = parseSettings([
+      row('theme', 'blue'),
+      row('mainCurrency', 'EUR'),
+      row('sypSource', 'telegram'),
+      row('metalPricing', 'moon'),
+      row('zakatBasis', 'platinum'),
+      row('refreshSeconds', 0),
+      { key: 'zakatDebts', value: '-1e999' },
+      row('sypManualBuy', '150'),
+      row('sypManualSell', -150),
+      row('budgetPortfolio', 1.5),
+      row('lastBackupDate', 20261203),
+    ]);
+    const { language: _language, ...rest } = DEFAULT_SETTINGS;
+    expect(s).toMatchObject(rest);
+  });
+
+  it('reads the zakat portfolios as all (null) or a list of ids, never anything else', () => {
+    for (const bad of [5, 'x', ['1'], [1, null], { 0: 1 }]) {
+      expect(parseSettings([row('zakatPortfolios', bad)]).zakatPortfolios, JSON.stringify(bad)).toBeNull();
+    }
+    expect(parseSettings([row('zakatPortfolios', [2, 3])]).zakatPortfolios).toEqual([2, 3]);
+  });
+
+  it('keeps an empty list as a choice: no prices in the menu bar, or zakat on no portfolio', () => {
+    const s = parseSettings([row('trayItems', []), row('zakatPortfolios', [])]);
+    expect(s.trayItems).toEqual([]);
+    expect(s.zakatPortfolios).toEqual([]);
+  });
+
+  it('keeps only yes/no choices per asset in the zakat overrides', () => {
+    const s = parseSettings([row('zakatOverrides', { '5': false, '6': 'yes', '7': 1, '8': true, abc: true })]);
+    expect(s.zakatOverrides).toEqual({ '5': false, '8': true });
+  });
+
+  it('ignores rows named like built-in object properties', () => {
+    const s = parseSettings([row('__proto__', { x: 1 }), row('constructor', 2), row('toString', 'y'), row('hasOwnProperty', 'z')]);
+    expect((s as unknown as Record<string, unknown>).x).toBeUndefined();
+    expect(s.constructor).toBe(Object);
+    expect(typeof s.toString).toBe('function');
+    expect(Object.keys(s).sort()).toEqual(Object.keys(DEFAULT_SETTINGS).sort());
+  });
+
+  it('cleanSettings keeps only known settings with values this version can use', () => {
+    const raw = JSON.parse(
+      '{"language":"fr","theme":"dark","__proto__":{"x":1},"constructor":"y","zakatBasis":"silver","trayItems":["btc","dogecoin"],"somethingNew":1}',
+    );
+    expect(cleanSettings(raw)).toEqual({ theme: 'dark', zakatBasis: 'silver', trayItems: ['btc'] });
+    for (const notSettings of [null, 5, 'x', [1, 2], undefined]) expect(cleanSettings(notSettings)).toEqual({});
+  });
+
+  it('accepts exactly the languages the app has text for', () => {
+    expect([...LANGUAGES].sort()).toEqual(Object.keys(MESSAGES).sort());
+  });
+});
+
+describe('start-up cache (language and theme before the database loads)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const cache = (text: string | null) => vi.stubGlobal('localStorage', { getItem: () => text, setItem: () => {} });
+
+  it('gives back the cached language and theme', () => {
+    cache('{"language":"ar","theme":"dark"}');
+    expect(readUiCache()).toEqual({ language: 'ar', theme: 'dark' });
+  });
+
+  it('leaves out a language or theme it does not know, and anything that is not a cache', () => {
+    cache('{"language":"fr","theme":"dark"}');
+    expect(readUiCache()).toEqual({ theme: 'dark' });
+    for (const text of ['null', '5', '"ar"', '[1]', '{broken', '{"language":"constructor","theme":"toString"}', null]) {
+      cache(text);
+      expect(readUiCache(), String(text)).toEqual({});
     }
   });
 });

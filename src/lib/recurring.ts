@@ -30,6 +30,16 @@ export function dueDates(
   return out;
 }
 
+/**
+ * The latest date of this day of the month that is before `today` (today itself does not count).
+ * A paused rule resumes from here, so the days that passed while it was paused are skipped.
+ */
+export function occurrenceBefore(day: number, today: string): string {
+  const month = monthOf(today);
+  const date = occurrenceIn(month, day);
+  return date < today ? date : occurrenceIn(shiftMonth(month, -1), day);
+}
+
 /** The next date this rule will add an entry, after the last one added. */
 export function nextDate(r: Pick<Recurring, 'day' | 'startDate' | 'lastDate'>): string {
   let month = r.lastDate ? shiftMonth(monthOf(r.lastDate), 1) : monthOf(r.startDate);

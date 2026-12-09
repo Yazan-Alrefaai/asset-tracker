@@ -1,11 +1,12 @@
 import { Bell, BellOff, BellRing, CheckCheck, Inbox, Pencil, PiggyBank, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertForm } from '../components/AlertForm';
-import { PageHeader, useTicker } from '../components/Layout';
+import { PageHeader, PrivacyToggle, useTicker } from '../components/Layout';
 import { useFmt } from '../components/Money';
 import { Badge, Button, Card, ConfirmModal, EmptyState, IconButton, Switch, cx } from '../components/ui';
 import { useT } from '../i18n';
-import { alertCurrency, alertTargetLabel, alertValue, fmtAlertValue, noticeText } from '../lib/alerts';
+import { alertCurrency, alertTargetLabel, alertValue, distanceToLine, fmtAlertValue, noticeText } from '../lib/alerts';
+import { fmtPct } from '../lib/format';
 import type { Alert, Notice } from '../lib/model';
 import { removeAlert, toggleAlert } from '../state/alerts';
 import { totalsOf, useMarket } from '../state/derived';
@@ -20,7 +21,7 @@ function NoticeRow({ n, fresh }: { n: Notice; fresh: boolean }) {
   const f = useFmt();
   const m = useMarket();
   const budget = n.kind === 'budget';
-  const text = noticeText(n, m, t, f.lang);
+  const text = noticeText(n, m, t, f.lang, f.privacy);
   return (
     <li className={cx('flex items-start gap-3 border-t border-line px-5 py-3 first:border-t-0', fresh && 'bg-accent/5')}>
       <span
@@ -35,7 +36,7 @@ function NoticeRow({ n, fresh }: { n: Notice; fresh: boolean }) {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium text-ink">{text.title}</span>
-          {fresh && <span className="h-2 w-2 rounded-full bg-accent" aria-label={t.alerts.unread(1)} />}
+          {fresh && <span className="h-2 w-2 rounded-full bg-accent" role="img" aria-label={t.alerts.unread(1)} />}
         </div>
         {text.body && <div className="mt-0.5 text-[13px] text-ink-2">{text.body}</div>}
       </div>
@@ -105,6 +106,24 @@ function NotificationHistory() {
   );
 }
 
+/** How far the value is from the alert's line ("2.78% away"), or that it got there. */
+function LineDistance({ alert: a, now }: { alert: Alert; now: number | null }) {
+  const t = useT();
+  const f = useFmt();
+  const distance = distanceToLine(a, now);
+  const reached = a.state === 'fired' || (distance != null && distance <= 0);
+  if (!reached && distance == null) return null;
+  // With numbers hidden, the distance to a total-value line would give the total away, so it is masked
+  // like the amounts (f.money gives the mask then). Prices are public, so their distance stays.
+  const masked = f.privacy && a.target.startsWith('total:');
+  return (
+    <>
+      <span className="mx-2 text-muted">·</span>
+      <span className="text-muted">{reached ? t.alerts.reached : t.alerts.away(masked ? f.money(distance, 'USD') : fmtPct(distance, f.lang, false))}</span>
+    </>
+  );
+}
+
 export function AlertsPage() {
   const t = useT();
   const f = useFmt();
@@ -125,6 +144,8 @@ export function AlertsPage() {
   return (
     <>
       <PageHeader title={t.alerts.title}>
+        {/* Alerts on your total value and budget notices show your own amounts. */}
+        <PrivacyToggle />
         <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setForm({})}>
           {t.alerts.add}
         </Button>
@@ -173,9 +194,10 @@ export function AlertsPage() {
                     <div className="text-sm font-medium text-ink">{alertTargetLabel(a.target, t)}</div>
                     <div className="mt-0.5 text-[13px] text-ink-2">
                       {a.condition === 'above' ? t.alerts.above : t.alerts.below}{' '}
-                      <span className="tnum font-semibold text-ink">{fmtAlertValue(a.value, cur, a.target, f.lang)}</span>
+                      <span className="tnum font-semibold text-ink">{fmtAlertValue(a.value, cur, a.target, f.lang, f.privacy)}</span>
                       <span className="mx-2 text-muted">·</span>
-                      <span className="text-muted">{t.alerts.now(fmtAlertValue(now, cur, a.target, f.lang))}</span>
+                      <span className="text-muted">{t.alerts.now(fmtAlertValue(now, cur, a.target, f.lang, f.privacy))}</span>
+                      <LineDistance alert={a} now={now} />
                     </div>
                     {(a.note || a.lastTriggeredAt) && (
                       <div className="mt-0.5 text-xs text-muted">

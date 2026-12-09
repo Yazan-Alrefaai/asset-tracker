@@ -35,6 +35,18 @@ impl DbState {
         conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get::<_, String>(0))
             .ok()
     }
+
+    /// Saves a setting's raw JSON value, as the frontend's setSetting does.
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(err)?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )
+        .map(|_| ())
+        .map_err(err)
+    }
 }
 
 pub fn open(app: &AppHandle) -> Result<DbState, Box<dyn std::error::Error>> {
@@ -167,10 +179,45 @@ pub fn db_select(
     select(&conn, &sql, &params.unwrap_or_default())
 }
 
-/// Rows as JSON objects keyed by column name.
+/// One SELECT or WITH query, or a pragma being read ("PRAGMA user_version"), never one being set.
+/// Checked on the text, before SQLite compiles anything: some pragmas (query_only, foreign_keys…)
+/// take effect while they are compiled, and rusqlite also compiles what follows a ";" to see
+/// whether there is a second statement.
+fn is_plain_read(sql: &str) -> bool {
+    let sql = sql.trim();
+    let sql = sql.strip_suffix(';').unwrap_or(sql);
+    if sql.contains(';') {
+        return false;
+    }
+    let word_end = sql
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(sql.len());
+    let (word, rest) = sql.split_at(word_end);
+    if word.eq_ignore_ascii_case("select") || word.eq_ignore_ascii_case("with") {
+        return true;
+    }
+    // "PRAGMA name" or "PRAGMA schema.name": no "= value" and no "(value)".
+    let name = rest.trim();
+    word.eq_ignore_ascii_case("pragma")
+        && rest.starts_with(char::is_whitespace)
+        && name.split('.').count() <= 2
+        && name.split('.').all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+}
+
+/// Rows as JSON objects keyed by column name. Only for statements that read: `db_select` is the one
+/// database command widget windows may call, so it must never change anything.
 fn select(conn: &Connection, sql: &str, values: &[Value]) -> Result<Vec<Map<String, Value>>, String> {
+    if !is_plain_read(sql) {
+        return Err("only statements that read can be used here".into());
+    }
     let p = params(values)?;
     let mut stmt = conn.prepare(sql).map_err(err)?;
+    // SQLite counts BEGIN, SAVEPOINT, ATTACH and DETACH as read-only too; unlike a read, they return no columns.
+    if !stmt.readonly() || stmt.column_count() == 0 {
+        return Err("only statements that read can be used here".into());
+    }
     let columns: Vec<String> = stmt.column_names().map(|c| c.to_string()).collect();
     let mut rows = stmt.query(params_from_iter(p)).map_err(err)?;
     let mut out = Vec::new();
@@ -215,12 +262,48 @@ fn valid_backup_stamp(stamp: &str) -> bool {
     !stamp.is_empty() && stamp.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// The "-2", "-3"… the app adds to a name already taken (`unused_stamp` starts at 2, and a day never has
+/// a thousand copies of one name). Any other number at the end, such as "-1" or a time ("-140509"), is part
+/// of a name the user gave.
+fn is_copy_number(s: &str) -> bool {
+    (1..=3).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()) && !s.starts_with('0') && s != "1"
+}
+
+/// True for the names the app gives its own copies: DATE (daily), DATE-manual, DATE-HHMMSS-before-restore
+/// and DATE-before-vN, each maybe with the "-2", "-3"… of a name already taken. Any other name is a copy
+/// the user made in the folder ("… copy", "…-before-new-mac"), which the clean-up must never delete.
+fn made_by_app(name: &str) -> bool {
+    let Some(stamp) = name.strip_prefix("asset-tracker-").and_then(|s| s.strip_suffix(".db")) else {
+        return false;
+    };
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let digits = |s: &str, n: usize| s.len() == n && number(s);
+    let parts: Vec<&str> = stamp.split('-').collect();
+    let (date, mut rest) = parts.split_at(parts.len().min(3));
+    if !matches!(date, [y, m, d] if digits(y, 4) && digits(m, 2) && digits(d, 2)) {
+        return false;
+    }
+    // Without the "-2", "-3"… of a name already taken.
+    if let Some((n, head)) = rest.split_last() {
+        if is_copy_number(n) {
+            rest = head;
+        }
+    }
+    match rest {
+        [] | ["manual"] => true,
+        [hms, "before", "restore"] => digits(hms, 6),
+        ["before", v] => v.strip_prefix('v').is_some_and(number),
+        _ => false,
+    }
+}
+
 /// Backups to delete so that only the copies of the newest `keep_days` days remain. Every copy of a kept
 /// day stays: "Back up now", restores and imports add copies, and must not push older days out.
-/// A name without a date (not made by the app) is never deleted.
+/// Only the app's own copies count and are deleted: a copy the user made (see `made_by_app`) always stays.
 fn backups_to_remove(sorted_names: &[String], keep_days: usize) -> Vec<String> {
+    let ours: Vec<&String> = sorted_names.iter().filter(|name| made_by_app(name)).collect();
     let date = |name: &String| backup_kind(name).1;
-    let mut days: Vec<String> = sorted_names.iter().map(date).filter(|d| !d.is_empty()).collect();
+    let mut days: Vec<String> = ours.iter().map(|name| date(name)).collect();
     days.sort();
     days.dedup();
     let keep = keep_days.max(1);
@@ -228,14 +311,7 @@ fn backups_to_remove(sorted_names: &[String], keep_days: usize) -> Vec<String> {
         return Vec::new();
     }
     let oldest_kept = &days[days.len() - keep];
-    sorted_names
-        .iter()
-        .filter(|name| {
-            let d = date(name);
-            !d.is_empty() && d < *oldest_kept
-        })
-        .cloned()
-        .collect()
+    ours.into_iter().filter(|name| date(name) < *oldest_kept).cloned().collect()
 }
 
 fn list_backups(dir: &Path) -> Vec<String> {
@@ -308,7 +384,7 @@ fn backup_kind(name: &str) -> (&'static str, String) {
     // What follows the date, without the "-2", "-3"… of a second copy with the same name.
     let rest = stamp.get(date.len()..).unwrap_or("");
     let rest = match rest.rsplit_once('-') {
-        Some((head, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && !date.is_empty() => head,
+        Some((head, n)) if is_copy_number(n) && !date.is_empty() => head,
         _ => rest,
     };
     let kind = if !date.is_empty() && rest.is_empty() {
@@ -520,6 +596,98 @@ mod tests {
     }
 
     #[test]
+    fn select_only_reads() {
+        let conn = mem();
+        conn.execute("INSERT INTO t (name) VALUES ('kept')", [])
+            .unwrap();
+        let copy =
+            std::env::temp_dir().join(format!("asset-tracker-select-{}.db", std::process::id()));
+        let vacuum = format!("VACUUM INTO '{}'", copy.to_string_lossy());
+        for sql in [
+            "DELETE FROM t",
+            "UPDATE t SET name = 'changed'",
+            "INSERT INTO t (name) VALUES ('new') RETURNING id",
+            "DROP TABLE t",
+            vacuum.as_str(),
+            "PRAGMA user_version = 9",
+            "BEGIN",
+            "ATTACH DATABASE ':memory:' AS other",
+            "SELECT 1; DELETE FROM t",
+        ] {
+            assert!(select(&conn, sql, &[]).is_err(), "{sql}");
+        }
+        assert!(conn.is_autocommit(), "no transaction was left open");
+        assert!(!copy.exists(), "no copy was written");
+        let rows = select(&conn, "SELECT name FROM t", &[]).unwrap();
+        assert_eq!(
+            Value::Array(rows.into_iter().map(Value::Object).collect()),
+            json!([{ "name": "kept" }])
+        );
+        // What the app reads: plain SELECTs and the schema version.
+        assert_eq!(
+            select(&conn, "PRAGMA user_version", &[]).unwrap()[0]["user_version"],
+            json!(0)
+        );
+    }
+
+    #[test]
+    fn a_refused_statement_has_no_effect_either() {
+        // SQLite applies some pragmas while it compiles them, so refusing them afterwards is too late.
+        let conn = mem();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        for sql in [
+            "PRAGMA query_only = 1",
+            "PRAGMA foreign_keys = 0",
+            "pragma foreign_keys(0)",
+            "PRAGMA main.query_only = ON",
+            "EXPLAIN PRAGMA query_only = 1",
+            "/* note */ PRAGMA query_only = 1",
+            "SELECT 1; PRAGMA query_only = 1",
+        ] {
+            assert!(select(&conn, sql, &[]).is_err(), "{sql}");
+            let checked: i64 = conn
+                .pragma_query_value(None, "foreign_keys", |r| r.get(0))
+                .unwrap();
+            assert_eq!(checked, 1, "foreign keys are still checked after {sql}");
+            conn.execute("INSERT INTO t (name) VALUES ('still writable')", [])
+                .unwrap_or_else(|e| panic!("cannot write after {sql}: {e}"));
+        }
+        // The reads the app sends still work, with or without a closing ";".
+        for sql in [
+            "SELECT count(*) AS n FROM t",
+            "  select count(*) AS n FROM t;  ",
+            "WITH x AS (SELECT count(*) AS n FROM t) SELECT n FROM x",
+        ] {
+            assert_eq!(select(&conn, sql, &[]).unwrap()[0]["n"], json!(7), "{sql}");
+        }
+        assert_eq!(
+            select(&conn, "pragma main.user_version;", &[]).unwrap()[0]["user_version"],
+            json!(0)
+        );
+    }
+
+    #[test]
+    fn a_setting_is_saved_and_then_replaced() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            .unwrap();
+        let state = DbState {
+            conn: Mutex::new(conn),
+            path: PathBuf::new(),
+        };
+        state
+            .set_setting("widget:widget-prices", r#"{"open":true}"#)
+            .unwrap();
+        state
+            .set_setting("widget:widget-prices", r#"{"open":false}"#)
+            .unwrap();
+        assert_eq!(
+            state.setting("widget:widget-prices").as_deref(),
+            Some(r#"{"open":false}"#)
+        );
+    }
+
+    #[test]
     fn non_finite_numbers_and_blobs_read_as_null() {
         assert_eq!(to_json(ValueRef::Real(f64::NAN)), Value::Null);
         assert_eq!(to_json(ValueRef::Blob(&[1, 2, 3])), Value::Null);
@@ -567,6 +735,72 @@ mod tests {
         // A 15th day removes only the oldest day.
         names.push("asset-tracker-2026-12-04.db".to_string());
         assert_eq!(backups_to_remove(&names, 14), vec!["asset-tracker-2026-11-01.db".to_string()]);
+    }
+
+    #[test]
+    fn copies_the_user_made_in_the_backups_folder_are_never_deleted() {
+        // 14 daily copies, and two copies of the first day the user made to keep it.
+        let mut names: Vec<String> = (1..=14).map(|d| format!("asset-tracker-2026-11-{d:02}.db")).collect();
+        names.push("asset-tracker-2026-11-01 copy.db".to_string()); // Finder "Duplicate"
+        names.push("asset-tracker-2026-11-01-before-new-mac.db".to_string()); // named by the user
+        names.sort();
+        // 14 days of the app's copies: nothing to remove (the user's copies do not count as days).
+        assert!(backups_to_remove(&names, 14).is_empty());
+        // A 15th day removes only the app's own copy of the oldest day.
+        names.push("asset-tracker-2026-11-15.db".to_string());
+        assert_eq!(backups_to_remove(&names, 14), vec!["asset-tracker-2026-11-01.db".to_string()]);
+    }
+
+    #[test]
+    fn a_copy_the_user_named_with_a_time_or_a_number_is_never_deleted() {
+        let mut names: Vec<String> = (1..=15).map(|d| format!("asset-tracker-2026-11-{d:02}.db")).collect();
+        names.push("asset-tracker-2026-11-01-140509.db".to_string()); // named by the user with the time
+        names.push("asset-tracker-2026-11-01-1.db".to_string());
+        names.push("asset-tracker-2026-11-01-2.db".to_string()); // the app's second copy of that day
+        names.sort();
+        assert_eq!(
+            backups_to_remove(&names, 14),
+            vec!["asset-tracker-2026-11-01-2.db".to_string(), "asset-tracker-2026-11-01.db".to_string()]
+        );
+    }
+
+    #[test]
+    fn the_clean_up_knows_the_names_the_app_gives_its_copies() {
+        for ours in [
+            "asset-tracker-2026-11-01.db",
+            "asset-tracker-2026-11-01-2.db",
+            "asset-tracker-2026-11-01-manual.db",
+            "asset-tracker-2026-11-01-manual-3.db",
+            "asset-tracker-2026-11-01-140509-before-restore.db",
+            "asset-tracker-2026-11-01-140509-before-restore-2.db",
+            "asset-tracker-2026-11-01-before-v6.db",
+            "asset-tracker-2026-11-01-before-v12-2.db",
+            "asset-tracker-2026-11-01-12.db",
+        ] {
+            assert!(made_by_app(ours), "{ours}");
+        }
+        for theirs in [
+            // A bare number the app never writes after a name: a time, or the "-0" and "-1" it never uses.
+            "asset-tracker-2026-11-01-140509.db",
+            "asset-tracker-2026-11-01-1.db",
+            "asset-tracker-2026-11-01-0.db",
+            "asset-tracker-2026-11-01-02.db",
+            "asset-tracker-2026-11-01-manual-1.db",
+            "asset-tracker-2026-11-01-before-v6-1.db",
+            "asset-tracker-2026-11-01 copy.db",
+            "asset-tracker-2026-11-01 2.db",
+            "asset-tracker-2026-11-01-before-new-mac.db",
+            "asset-tracker-2026-11-01-manual copy.db",
+            "asset-tracker-2026-11-01-1405-before-restore.db",
+            "asset-tracker-2026-11-01-before-v.db",
+            "asset-tracker-2026-11-01-.db",
+            "asset-tracker-2026-1-01.db",
+            "asset-tracker-my-own-copy.db",
+            "asset-tracker-2026-11-01.db.bak",
+            "other-2026-11-01.db",
+        ] {
+            assert!(!made_by_app(theirs), "{theirs}");
+        }
     }
 
     // ---------- restore ----------
@@ -761,6 +995,9 @@ mod tests {
         assert_eq!(backup_kind("asset-tracker-2026-12-03-2.db"), ("daily", "2026-12-03".to_string()));
         assert_eq!(backup_kind("asset-tracker-2026-12-03-manual-2.db").0, "manual");
         assert_eq!(backup_kind("asset-tracker-2026-12-03-before-v6-3.db").0, "before-upgrade");
+        // A number the app never adds is part of a name the user gave, as the clean-up sees it.
+        assert_eq!(backup_kind("asset-tracker-2026-12-03-140509.db"), ("other", "2026-12-03".to_string()));
+        assert_eq!(backup_kind("asset-tracker-2026-12-03-1.db").0, "other");
     }
 
     #[test]

@@ -72,6 +72,42 @@ describe('zakat due', () => {
     expect(z.netUsd).toBe(0);
     expect(z.reachesNisab).toBe(false);
   });
+
+  it('takes debts in pounds off the pound total as they are, without a trip through dollars', () => {
+    const cash = asset({ type: 'cash', symbol: 'USD' });
+    const z = computeZakat(holdingsFor([cash, 20_000]), market(), { ...base, debts: 153_000, debtsCurrency: 'SYP' });
+    expect(z.totalSyp).toBeCloseTo(20_000 * 152.5, 6);
+    // Not 153,000 ÷ 153 × 152.5 = 152,500, which would lose the buy/sell spread.
+    expect(z.netSyp).toBeCloseTo(20_000 * 152.5 - 153_000, 6);
+    expect(z.dueSyp).toBeCloseTo((20_000 * 152.5 - 153_000) * ZAKAT_RATE, 6);
+  });
+
+  it('leaves the result unknown while the debts’ currency has no rate, instead of ignoring the debts', () => {
+    const m = market({ sypBuy: null, sypSell: null, sypPer: {} }); // the pound rate is not loaded yet
+    const cash = asset({ type: 'cash', symbol: 'USD' });
+    const h = [computeHolding(cash, [tx(cash, { quantity: 20_000, price: 1 })], m)];
+    const z = computeZakat(h, m, { ...base, basis: 'silver', debts: 3_000_000, debtsCurrency: 'SYP' });
+    expect(z.nisabUsd).not.toBeNull(); // only the debts are missing
+    expect(z.debtsUsd).toBeNull();
+    expect(z.netUsd).toBeNull();
+    expect(z.netSyp).toBeNull();
+    expect(z.reachesNisab).toBeNull();
+    expect(z.dueUsd).toBe(0);
+    expect(z.goldGramsDue + z.silverGramsDue).toBe(0);
+  });
+
+  it('does not count zakat on the whole wealth when debts bigger than it have no rate', () => {
+    const cash = asset({ type: 'cash', symbol: 'USD' });
+    const z = computeZakat(holdingsFor([cash, 20_000]), market(), { ...base, debts: 1_000_000_000, debtsCurrency: 'IQD' });
+    expect(z.reachesNisab).toBeNull();
+    expect(z.dueUsd).toBe(0);
+  });
+
+  it('is below the nisab whatever the debts when the wealth already is', () => {
+    const cash = asset({ type: 'cash', symbol: 'USD' });
+    const z = computeZakat(holdingsFor([cash, 1_000]), market(), { ...base, debts: 5_000, debtsCurrency: 'IQD' });
+    expect(z.reachesNisab).toBe(false);
+  });
 });
 
 describe('what counts', () => {

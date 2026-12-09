@@ -7,7 +7,7 @@ import { Dual, useFmt } from '../components/Money';
 import { Badge, Card, Checkbox, Field, NumberInput, Segmented, Select, cx } from '../components/ui';
 import { useT } from '../i18n';
 import { CURRENCIES } from '../lib/catalog';
-import { parseNum, toInput } from '../lib/format';
+import { MASK, parseNum, toInput } from '../lib/format';
 import { computeZakat, defaultIncluded } from '../lib/zakat';
 import { saveSettings } from '../state/actions';
 import { portfolioName, useHoldings, useMarket } from '../state/derived';
@@ -21,10 +21,21 @@ export function ZakatPage() {
   const portfolios = useStore((st) => st.portfolios);
   const all = useHoldings('all');
   const [debtsStr, setDebtsStr] = useState(s.zakatDebts ? toInput(s.zakatDebts) : '');
+  const [debtsError, setDebtsError] = useState<string | null>(null);
 
   useEffect(() => {
     setDebtsStr(s.zakatDebts ? toInput(s.zakatDebts) : '');
+    setDebtsError(null); // debts changed elsewhere (a restored backup, another window) replace what was typed
   }, [s.zakatDebts]);
+
+  /** Saves the debts on leaving the box. Text that is not a number is refused, never saved as no debts. */
+  const saveDebts = () => {
+    if (!debtsStr.trim()) return void saveSettings({ zakatDebts: 0 });
+    const v = parseNum(debtsStr);
+    if (v == null) return setDebtsError(t.common.enterNumber);
+    if (v < 0) return setDebtsError(t.common.notNegative);
+    void saveSettings({ zakatDebts: v });
+  };
 
   const included = s.zakatPortfolios;
   const holdings = useMemo(
@@ -44,7 +55,9 @@ export function ZakatPage() {
   );
 
   const togglePortfolio = (id: number, on: boolean) => {
-    const current = included ?? portfolios.map((p) => p.id);
+    const ids = portfolios.map((p) => p.id);
+    // Only portfolios that still exist, so ticking every box again always means "all" (and counts new ones).
+    const current = (included ?? ids).filter((x) => ids.includes(x));
     const next = on ? [...new Set([...current, id])] : current.filter((x) => x !== id);
     void saveSettings({ zakatPortfolios: next.length === portfolios.length ? null : next });
   };
@@ -58,6 +71,8 @@ export function ZakatPage() {
 
   const due = z.reachesNisab === true;
   const nisabSyp = s.zakatBasis === 'gold' ? z.nisab.gold.syp : z.nisab.silver.syp;
+  // The grams due in kind are 2.5% of the metal counted, so they tell how much is held: hidden like amounts.
+  const grams = (g: number) => (f.privacy ? MASK : f.num(g, 2));
 
   return (
     <>
@@ -71,7 +86,8 @@ export function ZakatPage() {
           <div className={cx('rounded-xl border p-6 shadow-card', due ? 'border-accent/50 bg-accent/10' : 'border-line bg-surface')}>
             <div className="flex items-center gap-2 text-[13px] text-ink-2">
               <HandCoins className="h-4 w-4" />
-              {due ? t.zakat.due : t.zakat.notDue}
+              {/* Not known yet (no metal prices, or debts with no rate) is not "none": zakat may well be due. */}
+              {due ? t.zakat.due : z.reachesNisab === null ? t.zakat.notWorkedOut : t.zakat.notDue}
             </div>
             {due ? (
               <>
@@ -79,15 +95,17 @@ export function ZakatPage() {
                 {(z.goldGramsDue > 0 || z.silverGramsDue > 0) && (
                   <p className="mt-3 text-sm text-ink-2">
                     {t.zakat.inKind(
-                      z.goldGramsDue > 0 ? f.num(z.goldGramsDue, 2) : null,
-                      z.silverGramsDue > 0 ? f.num(z.silverGramsDue, 2) : null,
+                      z.goldGramsDue > 0 ? grams(z.goldGramsDue) : null,
+                      z.silverGramsDue > 0 ? grams(z.silverGramsDue) : null,
                       z.restInMoney,
                     )}
                   </p>
                 )}
               </>
             ) : (
-              <p className="mt-2 text-base text-ink">{z.reachesNisab === null ? t.zakat.noPrices : t.zakat.belowNisab}</p>
+              <p className="mt-2 text-base text-ink">
+                {z.reachesNisab !== null ? t.zakat.belowNisab : z.nisabUsd == null ? t.zakat.noPrices : t.zakat.noDebtsRate(s.zakatDebtsCurrency)}
+              </p>
             )}
             <dl className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-4">
               <div>
@@ -187,15 +205,18 @@ export function ZakatPage() {
                   )}
                 </Field>
               )}
-              <Field label={t.zakat.debts} hint={t.zakat.debtsHelp}>
+              <Field label={t.zakat.debts} hint={t.zakat.debtsHelp} error={debtsError}>
                 {(id) => (
                   <div className="flex gap-2">
                     <NumberInput
                       id={id}
                       value={debtsStr}
                       placeholder="0"
-                      onChange={(e) => setDebtsStr(e.target.value)}
-                      onBlur={() => void saveSettings({ zakatDebts: Math.max(0, parseNum(debtsStr) ?? 0) })}
+                      onChange={(e) => {
+                        setDebtsStr(e.target.value);
+                        setDebtsError(null);
+                      }}
+                      onBlur={saveDebts}
                     />
                     <Select
                       aria-label={t.assetForm.currency}

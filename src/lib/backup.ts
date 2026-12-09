@@ -1,8 +1,9 @@
 import type { Db, Statement } from './db/types';
 import { assetPriceUpsert, snapshotUpsert } from './db/repo';
 import { flowSyp, flowUsd } from './cashflow';
+import { csvCell } from './csv';
 import type { Alert, Asset, AssetPrice, CashFlow, Portfolio, Recurring, Snapshot, Tx } from './model';
-import { DEFAULT_SETTINGS, type Settings } from './settings';
+import { cleanSettings, type Settings } from './settings';
 
 export const BACKUP_APP = 'asset-tracker';
 /**
@@ -54,38 +55,97 @@ export function makeBackup(data: {
   };
 }
 
-/** Throws when the text is not a backup made by this app. */
+/** Why a file cannot be imported: it is not a backup from this app, or a newer version of the app made it. */
+export class BackupRefused extends Error {
+  readonly reason: 'invalid' | 'newer';
+  constructor(reason: 'invalid' | 'newer') {
+    super(reason === 'newer' ? 'backup from a newer version of the app' : 'not an Asset Tracker backup');
+    this.reason = reason;
+  }
+}
+
+/** A row of a list in the file: an object, not null, a number, text or a list (a hand-edited or damaged file). */
+function isRow(x: unknown): boolean {
+  return !!x && typeof x === 'object' && !Array.isArray(x);
+}
+
+/** Throws BackupRefused when the text is not a backup this version can import. */
 export function parseBackup(text: string): BackupFile {
   let j: unknown;
   try {
     j = JSON.parse(text);
   } catch {
-    throw new Error('invalid');
+    throw new BackupRefused('invalid');
   }
-  const b = j as Partial<BackupFile>;
-  if (
-    !b ||
-    b.app !== BACKUP_APP ||
-    !Array.isArray(b.portfolios) ||
-    !Array.isArray(b.assets) ||
-    !Array.isArray(b.transactions) ||
-    (b.format ?? 0) > BACKUP_FORMAT
-  ) {
-    throw new Error('invalid');
+  const b = (j && typeof j === 'object' ? j : {}) as Partial<BackupFile>;
+  if (b.app !== BACKUP_APP) throw new BackupRefused('invalid');
+  // Checked before the contents, which a newer version may keep in another shape.
+  const format = b.format == null ? BACKUP_FORMAT : Number(b.format);
+  if (format > BACKUP_FORMAT) throw new BackupRefused('newer');
+  if (!Number.isFinite(format) || !Array.isArray(b.portfolios) || !Array.isArray(b.assets) || !Array.isArray(b.transactions)) {
+    throw new BackupRefused('invalid');
   }
+  // Checked here, before the preview reads them: a null portfolio would crash the page instead of saying why.
+  const lists: unknown[][] = [b.portfolios, b.assets, b.transactions];
+  if (!lists.every((list) => list.every(isRow))) throw new BackupRefused('invalid');
   return {
     app: BACKUP_APP,
-    format: b.format ?? BACKUP_FORMAT,
-    exportedAt: b.exportedAt ?? '',
+    format,
+    exportedAt: typeof b.exportedAt === 'string' ? b.exportedAt : '',
     portfolios: b.portfolios,
     assets: b.assets,
     transactions: b.transactions,
-    snapshots: Array.isArray(b.snapshots) ? b.snapshots : [],
+    // Only rows that are not objects (null, a number, text, a list) are left out of the value history; unlike
+    // the other optional lists, its rows' fields are not checked. A day without its date, portfolio, dollar
+    // value or cost still fails the whole import, which then changes nothing.
+    snapshots: Array.isArray(b.snapshots) ? b.snapshots.filter(isRow) : [],
     assetPrices: Array.isArray(b.assetPrices) ? b.assetPrices : [],
     alerts: Array.isArray(b.alerts) ? b.alerts : [],
     cashflows: Array.isArray(b.cashflows) ? b.cashflows : [],
     recurring: Array.isArray(b.recurring) ? b.recurring : [],
-    settings: b.settings && typeof b.settings === 'object' ? b.settings : {},
+    // Only settings this version can use: the import hands them straight to the running app.
+    settings: cleanSettings(b.settings),
+  };
+}
+
+/** Alerts the import keeps (broken rows are skipped instead of failing the whole import). */
+function restorableAlert(a: Alert): boolean {
+  return !!a && !!a.target && (a.condition === 'above' || a.condition === 'below') && a.value > 0;
+}
+
+/** Income & expense entries the import keeps (broken rows are skipped instead of failing the whole import). */
+function restorableFlow(f: CashFlow, portfolioIds: Set<number>): boolean {
+  return !!f && (f.kind === 'income' || f.kind === 'expense') && f.amount > 0 && !!f.date && !!f.currency && portfolioIds.has(f.portfolioId);
+}
+
+export interface BackupCounts {
+  portfolios: number;
+  assets: number;
+  transactions: number;
+  cashflows: number;
+  alerts: number;
+}
+
+export interface BackupSummary {
+  /** When the backup was made (ISO time; '' when the file does not say). */
+  exportedAt: string;
+  format: number;
+  counts: BackupCounts;
+}
+
+/** What a backup brings back, shown before it replaces everything (rows the import would skip are not counted). */
+export function summarizeBackup(b: BackupFile): BackupSummary {
+  const portfolioIds = new Set(b.portfolios.map((p) => p.id));
+  return {
+    exportedAt: b.exportedAt,
+    format: b.format,
+    counts: {
+      portfolios: b.portfolios.length,
+      assets: b.assets.length,
+      transactions: b.transactions.length,
+      cashflows: b.cashflows.filter((f) => restorableFlow(f, portfolioIds)).length,
+      alerts: b.alerts.filter(restorableAlert).length,
+    },
   };
 }
 
@@ -102,7 +162,7 @@ export async function restoreBackup(db: Db, b: BackupFile): Promise<void> {
     { sql: 'DELETE FROM alerts' },
   ];
   for (const a of b.alerts) {
-    if (!a || !a.target || (a.condition !== 'above' && a.condition !== 'below') || !(a.value > 0)) continue;
+    if (!restorableAlert(a)) continue;
     st.push({
       sql: `INSERT INTO alerts (id, target, condition, value, repeat, active, state, note, last_triggered_at, last_value)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -195,9 +255,7 @@ export async function restoreBackup(db: Db, b: BackupFile): Promise<void> {
     });
   }
   for (const f of b.cashflows) {
-    // Skip broken rows instead of failing the whole import.
-    if (!f || (f.kind !== 'income' && f.kind !== 'expense') || !(f.amount > 0) || !f.date || !f.currency) continue;
-    if (!portfolioIds.has(f.portfolioId)) continue;
+    if (!restorableFlow(f, portfolioIds)) continue;
     st.push({
       sql: `INSERT INTO cashflows (id, portfolio_id, kind, date, amount, currency, category, usd_rate, syp_rate, note, recurring_id, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -227,8 +285,9 @@ export async function restoreBackup(db: Db, b: BackupFile): Promise<void> {
     if (usd == null && syp == null) continue;
     st.push(assetPriceUpsert({ assetId: p.assetId, date: p.date, usd, syp }));
   }
-  for (const [key, value] of Object.entries(b.settings)) {
-    if (key in DEFAULT_SETTINGS && key !== 'lastBackupDate') {
+  // Only settings this version knows, with values it can use: a bad one would come back at every start.
+  for (const [key, value] of Object.entries(cleanSettings(b.settings))) {
+    if (key !== 'lastBackupDate') {
       st.push({
         sql: 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
         params: [key, JSON.stringify(value)],
@@ -236,11 +295,6 @@ export async function restoreBackup(db: Db, b: BackupFile): Promise<void> {
     }
   }
   await db.batch(st);
-}
-
-function csvCell(v: unknown): string {
-  const s = v == null ? '' : String(v);
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 /** All transactions as CSV (with a BOM so Excel shows Arabic correctly). */
@@ -290,13 +344,16 @@ export function transactionsCsv(data: { portfolios: Portfolio[]; assets: Asset[]
   return '﻿' + [header.join(','), ...rows].join('\r\n') + '\r\n';
 }
 
+/** The columns of the income & expenses CSV, in order (the import knows the app's own files by them). */
+export const FLOW_CSV_HEADER = ['date', 'portfolio', 'kind', 'category', 'amount', 'currency', 'usd_rate', 'syp_rate', 'amount_usd', 'amount_syp', 'note'];
+
 /** Income & expenses as CSV, oldest first, with USD/SYP values at each day's rate. */
 export function cashflowsCsv(
   data: { portfolios: Portfolio[]; cashflows: CashFlow[] },
   portfolioLabel: (p: Portfolio) => string,
   categoryLabel: (f: CashFlow) => string = (f) => f.category,
 ): string {
-  const header = ['date', 'portfolio', 'kind', 'category', 'amount', 'currency', 'usd_rate', 'syp_rate', 'amount_usd', 'amount_syp', 'note'];
+  const header = FLOW_CSV_HEADER;
   const portfolios = new Map(data.portfolios.map((p) => [p.id, p]));
   const round = (v: number | null, d: number) => (v == null ? '' : Math.round(v * 10 ** d) / 10 ** d);
   const rows = [...data.cashflows]

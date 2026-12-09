@@ -6,7 +6,7 @@ import { isMac, isTauri } from '../lib/platform';
 import { saveSettings } from '../state/actions';
 import { changeLockPin, disableLock, enableLock, lockNow, setLockBiometric } from '../state/lock';
 import { toast, useStore } from '../state/store';
-import { Button, Card, Checkbox, Field, Modal, Segmented, TextInput } from './ui';
+import { Button, Card, Checkbox, Field, Modal, Segmented, TextInput, useFocusFirstError } from './ui';
 
 type Mode = 'on' | 'change' | 'off';
 
@@ -35,6 +35,7 @@ function PinDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
   const [again, setAgain] = useState('');
   const [biometric, setBiometric] = useState(!!lock?.biometricAvailable);
   const [errors, setErrors] = useState<{ current?: string; pin?: string; again?: string }>({});
+  const fieldsRef = useFocusFirstError<HTMLFormElement>(errors);
   const [busy, setBusy] = useState(false);
   const formId = useId();
   const needsCurrent = mode !== 'on';
@@ -89,7 +90,7 @@ function PinDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
         </>
       }
     >
-      <form id={formId} onSubmit={(e) => void submit(e)} className="grid gap-4" noValidate>
+      <form ref={fieldsRef} id={formId} onSubmit={(e) => void submit(e)} className="grid gap-4" noValidate>
         {needsCurrent && <Field label={t.lock.currentPin} error={errors.current}>{(id) => <PinInput id={id} value={current} onChange={setCurrent} />}</Field>}
         {needsNew && (
           <>
@@ -137,6 +138,7 @@ export function AppLockCard() {
             <span className="text-sm text-ink">{t.lock.lockAfter}</span>
             <Segmented
               size="sm"
+              aria-label={t.lock.lockAfter}
               value={lockAfter}
               onChange={(v) => void saveSettings({ lockAfter: v })}
               options={LOCK_AFTER.map((n) => ({ value: n, label: t.lock.lockAfterOption(n) }))}

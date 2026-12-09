@@ -1,12 +1,10 @@
 import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '../i18n';
-import { fmtAgo, fmtDate, fmtMoney, fmtNum, fmtPct, qtyDecimals, type MoneyOpts } from '../lib/format';
+import { fmtAgo, fmtDate, fmtMoney, fmtNum, fmtPct, MASK, moneySign, qtyDecimals, type MoneyOpts } from '../lib/format';
 import type { AssetType } from '../lib/model';
 import { useStore } from '../state/store';
 import { cx } from './ui';
-
-const MASK = '•••••';
 
 /** Formatting helpers bound to the current language and the "hide numbers" switch. */
 export function useFmt() {
@@ -25,6 +23,8 @@ export function useFmt() {
       qty: (v: number | null | undefined, type: AssetType) => (privacy ? MASK : fmtNum(v, lang, qtyDecimals(type))),
       /** Public prices and rates (never hidden). */
       price: (v: number | null | undefined, cur: string, o?: MoneyOpts) => fmtMoney(v, cur, lang, o),
+      /** 1, -1 or 0: the sign an amount reads with, for its colour and arrow ("$0.00" stays plain). */
+      sign: (v: number | null | undefined, cur: string, o?: MoneyOpts) => moneySign(v, cur, o),
       num: (v: number | null | undefined, max = 2, min = 0) => fmtNum(v, lang, max, min),
       pct: (v: number | null | undefined) => fmtPct(v, lang),
       ago: (iso: string | null | undefined) => fmtAgo(iso, lang),
@@ -73,6 +73,12 @@ export function Dual({
   );
 }
 
+/**
+ * A gain under a billionth of what was paid is float noise (q × rate ÷ rate), not a gain, however big
+ * the amounts: 2e-6 pounds on a cost of 9 billion pounds would otherwise read "+SYP 0.00000190".
+ */
+const dropNoise = (v: number | null, pct: number | null) => (v != null && pct != null && Math.abs(pct) < 1e-9 ? 0 : v);
+
 /** Profit/loss with sign, arrow and colour (never colour alone). */
 export function Pnl({
   usd,
@@ -81,6 +87,7 @@ export function Pnl({
   pctSyp,
   size = 'md',
   showSecondary = true,
+  align = 'start',
 }: {
   usd: number | null;
   syp: number | null;
@@ -88,28 +95,37 @@ export function Pnl({
   pctSyp: number | null;
   size?: 'lg' | 'md' | 'sm';
   showSecondary?: boolean;
+  /** "end" in an end-aligned table column, so a wrapped percentage keeps each line at the column's end edge. */
+  align?: 'start' | 'end';
 }) {
   const f = useFmt();
   const sypFirst = (f.main === 'SYP' && syp != null) || usd == null;
-  const v = sypFirst ? syp : usd;
+  const v = dropNoise(sypFirst ? syp : usd, sypFirst ? pctSyp : pctUsd);
   const pct = sypFirst ? pctSyp : pctUsd;
-  const other = sypFirst ? usd : syp;
+  const other = dropNoise(sypFirst ? usd : syp, sypFirst ? pctUsd : pctSyp);
   const otherPct = sypFirst ? pctUsd : pctSyp;
   if (v == null) return <span className="text-muted">—</span>;
-  const up = v > 0;
-  const down = v < 0;
+  // The colour and arrow follow the sign the amount reads with, so "$0.00" is never green or red.
+  const sign = f.sign(v, sypFirst ? 'SYP' : 'USD');
+  const up = sign > 0;
+  const down = sign < 0;
   const Icon = up ? ArrowUpRight : ArrowDownRight;
   return (
     <div>
       <div
         className={cx(
-          'tnum inline-flex items-center gap-1',
+          'tnum inline-flex flex-wrap items-center gap-x-1',
+          // A row that wraps fills its cell, so the cell's text-end no longer places it: its lines must end there themselves.
+          align === 'end' && 'justify-end',
           size === 'lg' ? 'text-2xl font-semibold' : size === 'md' ? 'text-[15px] font-medium' : 'text-sm font-medium',
           up ? 'text-pos' : down ? 'text-neg' : 'text-ink-2',
         )}
       >
-        {(up || down) && <Icon className={size === 'lg' ? 'h-5 w-5' : 'h-4 w-4'} aria-hidden />}
-        <span>{f.money(v, sypFirst ? 'SYP' : 'USD', { sign: true })}</span>
+        {/* In a narrow tile the percentage moves to the next line instead of running out of it; the arrow stays with the amount. */}
+        <span className="inline-flex items-center gap-1">
+          {(up || down) && <Icon className={size === 'lg' ? 'h-5 w-5' : 'h-4 w-4'} aria-hidden />}
+          <span>{f.money(v, sypFirst ? 'SYP' : 'USD', { sign: true })}</span>
+        </span>
         {pct != null && <span className={size === 'lg' ? 'text-base font-medium' : 'text-xs'}>({f.pct(pct)})</span>}
       </div>
       {showSecondary && other != null && (

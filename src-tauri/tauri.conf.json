@@ -45,5 +45,10 @@
       "signingIdentity": "-",
       "minimumSystemVersion": "10.15"
     }
+  },
+  "plugins": {
+    "http": {
+      "scopeRedirects": true
+    }
   }
 }

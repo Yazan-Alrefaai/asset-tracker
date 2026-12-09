@@ -3,7 +3,7 @@
  * desktop app keeps it in Rust, with the same rules). Touch ID only exists in the desktop app.
  */
 import type { Page } from '@playwright/test';
-import { expect, openApp, test } from './fixtures';
+import { expect, openApp, test, waitForAppStart } from './fixtures';
 
 const PIN = '2580';
 
@@ -61,7 +61,8 @@ test('a PIN locks the app on start, wrong tries make you wait, Arabic digits ope
 
   await page.getByLabel('PIN', { exact: true }).fill('٢٥٨٠');
   await page.getByRole('button', { name: 'Unlock' }).click();
-  await expect(page.locator('aside').getByText('USD → SYP')).toBeVisible();
+  // The start the reload above began went on behind the lock screen, and may not be over yet.
+  await waitForAppStart(page);
   await expect(lockScreen(page)).toBeHidden();
 });
 
@@ -94,5 +95,5 @@ test('turning the lock off needs the current PIN', async ({ page }) => {
   await expect(dialog).toBeHidden();
   await expect(card.getByText(/^Off:/)).toBeVisible();
   await page.reload();
-  await expect(page.locator('aside').getByText('USD → SYP')).toBeVisible();
+  await waitForAppStart(page);
 });

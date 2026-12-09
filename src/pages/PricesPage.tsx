@@ -3,12 +3,12 @@ import { openWidget } from '../state/widgets';
 import { useState } from 'react';
 import { PageHeader, useTicker } from '../components/Layout';
 import { useFmt } from '../components/Money';
-import { Badge, Button, Card, Checkbox, Field, NumberInput, Segmented, Select, cx } from '../components/ui';
+import { Badge, Button, Card, Checkbox, Field, NumberInput, Segmented, Select, cx, useFocusFirstError } from '../components/ui';
 import { useT } from '../i18n';
 import { CURRENCIES, GOLD_KARATS, TROY_OUNCE_GRAMS, coinById, currencyInfo } from '../lib/catalog';
 import { splitKey, usdToSyp } from '../lib/calc/market';
 import { spotPerGram } from '../lib/calc/valuation';
-import { parseNum, toInput } from '../lib/format';
+import { parseNum, pctSign, toInput } from '../lib/format';
 import { saveSettings } from '../state/actions';
 import { useMarket } from '../state/derived';
 import { refreshPrices } from '../state/prices';
@@ -24,6 +24,23 @@ function SypCard() {
   const [manual, setManual] = useState(settings.sypSource === 'manual');
   const [buy, setBuy] = useState(toInput(settings.sypManualBuy ?? m.sypBuy, 2));
   const [sell, setSell] = useState(toInput(settings.sypManualSell ?? m.sypSell, 2));
+  const [errors, setErrors] = useState<{ buy?: string; sell?: string }>({});
+  const fieldsRef = useFocusFirstError(errors);
+
+  /** Saves your own rate. A box that cannot be read is refused with a message, never saved as the other rate. */
+  const saveRate = () => {
+    const b = parseNum(buy);
+    const s = parseNum(sell);
+    const next: typeof errors = {};
+    if (b == null) next.buy = buy.trim() ? t.common.enterNumber : t.common.required;
+    else if (b <= 0) next.buy = t.common.mustBePositive;
+    // Left empty, the sell rate is the buy rate (as buildMarket does when no sell rate is saved).
+    if (s == null && sell.trim()) next.sell = t.common.enterNumber;
+    else if (s != null && s <= 0) next.sell = t.common.mustBePositive;
+    setErrors(next);
+    if (b == null || Object.keys(next).length) return;
+    void saveSettings({ sypSource: 'manual', sypManualBuy: b, sypManualSell: s ?? b });
+  };
 
   const big = (label: string, v: number | null) => (
     <div>
@@ -75,23 +92,22 @@ function SypCard() {
           checked={manual}
           onChange={(v) => {
             setManual(v);
+            setErrors({});
             if (!v) void saveSettings({ sypSource: 'sptoday' });
           }}
           label={t.prices.manualRate}
         />
         {manual && (
-          <div className="mt-3 flex flex-wrap items-end gap-3">
-            <Field label={t.prices.manualBuy}>{(id) => <NumberInput id={id} value={buy} onChange={(e) => setBuy(e.target.value)} className="w-40" />}</Field>
-            <Field label={t.prices.manualSell}>{(id) => <NumberInput id={id} value={sell} onChange={(e) => setSell(e.target.value)} className="w-40" />}</Field>
-            <Button
-              variant="primary"
-              onClick={() => {
-                const b = parseNum(buy);
-                const s = parseNum(sell);
-                if (!b || b <= 0) return;
-                void saveSettings({ sypSource: 'manual', sypManualBuy: b, sypManualSell: s && s > 0 ? s : b });
-              }}
-            >
+          <div ref={fieldsRef} className="mt-3 flex flex-wrap items-start gap-3">
+            {/* Lined up by their tops: a "Read as" line under one box must not push the other down. Save rate is too wide to
+                fit beside them in this card, so it always sits on a line of its own below. */}
+            <Field label={t.prices.manualBuy} error={errors.buy}>
+              {(id) => <NumberInput id={id} value={buy} onChange={(e) => setBuy(e.target.value)} className="w-40" />}
+            </Field>
+            <Field label={t.prices.manualSell} error={errors.sell}>
+              {(id) => <NumberInput id={id} value={sell} onChange={(e) => setSell(e.target.value)} className="w-40" />}
+            </Field>
+            <Button variant="primary" onClick={saveRate}>
               {t.prices.saveRate}
             </Button>
           </div>
@@ -117,6 +133,7 @@ function MetalsCard() {
           {t.prices.goldValuation}
           <Segmented
             size="sm"
+            aria-label={t.prices.goldValuation}
             value={pricing}
             onChange={(v) => void saveSettings({ metalPricing: v })}
             options={[
@@ -225,10 +242,12 @@ function MarketsCard() {
   const quotes = useStore((s) => s.quotes);
   const crypto = Object.values(quotes).filter((q) => q.key.startsWith('crypto:'));
   const stocks = Object.values(quotes).filter((q) => q.key.startsWith('stock:'));
-  const change = (v: unknown) =>
-    typeof v === 'number' ? (
-      <span className={cx('tnum text-xs', v > 0 ? 'text-pos' : v < 0 ? 'text-neg' : 'text-muted')}>{f.pct(v / 100)}</span>
-    ) : null;
+  const change = (v: unknown) => {
+    if (typeof v !== 'number') return null;
+    // Coloured by the sign it reads with: a price that barely moved reads "0.00%" and stays plain.
+    const sign = pctSign(v / 100);
+    return <span className={cx('tnum text-xs', sign > 0 ? 'text-pos' : sign < 0 ? 'text-neg' : 'text-muted')}>{f.pct(v / 100)}</span>;
+  };
   return (
     <div className="grid grid-cols-2 gap-4">
       <Card title={t.prices.cryptoTitle} bodyClassName="p-0 pt-2">

@@ -22,7 +22,7 @@ import { errorText, toast, useStore } from '../state/store';
 import { AssetIcon } from './AssetIcon';
 import { currencyName } from './assetText';
 import { useFmt } from './Money';
-import { Button, Checkbox, Field, Modal, NumberInput, Select, TextArea, TextInput } from './ui';
+import { Button, Checkbox, Field, Modal, NumberInput, Select, TextArea, TextInput, useFocusFirstError } from './ui';
 
 function presetFor(a: Asset): string {
   const presets = a.type === 'gold' ? GOLD_UNITS : SILVER_UNITS;
@@ -69,11 +69,16 @@ export function AssetForm({
   const [cashCode, setCashCode] = useState(asset?.type === 'cash' ? asset.symbol : 'USD');
   const [useManual, setUseManual] = useState(asset?.useManualPrice ?? false);
   const [manualPrice, setManualPrice] = useState(toInput(asset?.manualPrice));
+  // Your own price is offered for every type but cash, which is always worth its exchange rate (and "Other",
+  // which always has one). A box ticked for another type stays ticked if you go Back and pick Cash, so it
+  // must not count there: the cash would be valued at a price with no box to clear it.
+  const ownPrice = type === 'manual' || (type !== 'cash' && useManual);
   const [priceCurrency, setPriceCurrency] = useState(asset?.priceCurrency ?? mainCurrency);
   const [location, setLocation] = useState(asset?.location ?? '');
   const [notes, setNotes] = useState(asset?.notes ?? '');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const fieldsRef = useFocusFirstError(errors);
 
   const isMetal = type === 'gold' || type === 'silver';
   const presets: MetalUnitPreset[] = type === 'gold' ? GOLD_UNITS : SILVER_UNITS;
@@ -91,11 +96,14 @@ export function AssetForm({
     setName(n);
   }, [type, karat, coinId, customCoin, ticker, cashCode, lang, nameTouched]);
 
-  // Coin presets come with their own karat.
-  useEffect(() => {
-    if (type === 'gold' && preset.purity && !editing) setKarat(Math.round(preset.purity * 24));
-    if (preset.unit === 'coin' && form !== 'coin') setForm('coin');
-  }, [unitPreset]);
+  // Coin presets come with their own karat and make the piece a coin. Only when the user picks the
+  // unit: opening a lira worn as jewelry to edit its notes must not turn it into a coin.
+  function changeUnit(id: string) {
+    setUnitPreset(id);
+    const p = presets.find((x) => x.id === id) ?? presets[0];
+    if (type === 'gold' && p.purity && !editing) setKarat(Math.round(p.purity * 24));
+    if (p.unit === 'coin') setForm('coin');
+  }
 
   async function checkTicker() {
     if (!ticker.trim()) return;
@@ -128,7 +136,8 @@ export function AssetForm({
       unit = preset.unit;
       if (preset.id === 'custom-coin') {
         const g = parseNum(coinGrams);
-        if (g == null || g <= 0) e.coinGrams = t.common.mustBePositive;
+        if (g == null) e.coinGrams = coinGrams.trim() ? t.common.enterNumber : t.common.required;
+        else if (g <= 0) e.coinGrams = t.common.mustBePositive;
         unitGrams = g;
       } else {
         unitGrams = preset.unit === 'oz' ? TROY_OUNCE_GRAMS : preset.grams;
@@ -145,9 +154,10 @@ export function AssetForm({
       symbol = cashCode;
     }
     let mp: number | null = null;
-    if (type === 'manual' || useManual) {
+    if (ownPrice) {
       mp = parseNum(manualPrice);
-      if (mp == null || mp <= 0) e.manualPrice = t.common.mustBePositive;
+      if (mp == null) e.manualPrice = manualPrice.trim() ? t.common.enterNumber : t.common.required;
+      else if (mp <= 0) e.manualPrice = t.common.mustBePositive;
       pc = priceCurrency;
     }
     setErrors(e);
@@ -163,7 +173,7 @@ export function AssetForm({
       form: isMetal ? form : '',
       priceCurrency: pc,
       manualPrice: mp,
-      useManualPrice: type !== 'manual' && useManual,
+      useManualPrice: type !== 'manual' && ownPrice,
       location: location.trim(),
       notes: notes.trim(),
       archived: asset?.archived ?? false,
@@ -246,13 +256,13 @@ export function AssetForm({
         </>
       }
     >
-      <div className="grid grid-cols-2 gap-x-4 gap-y-4">
+      <div ref={fieldsRef} className="grid grid-cols-2 gap-x-4 gap-y-4">
         {/* type-specific fields */}
         {isMetal && (
           <>
             <Field label={t.assetForm.unit}>
               {(id) => (
-                <Select id={id} value={unitPreset} onChange={(e) => setUnitPreset(e.target.value)}>
+                <Select id={id} value={unitPreset} onChange={(e) => changeUnit(e.target.value)}>
                   {presets.map((p) => (
                     <option key={p.id} value={p.id}>
                       {{
@@ -417,7 +427,7 @@ export function AssetForm({
             <Checkbox checked={useManual} onChange={setUseManual} label={t.assetForm.useManualPrice} />
           </div>
         )}
-        {(type === 'manual' || useManual) && (
+        {ownPrice && (
           <>
             <Field label={t.assetForm.manualValue} error={errors.manualPrice}>
               {(id) => <NumberInput id={id} value={manualPrice} onChange={(e) => setManualPrice(e.target.value)} />}

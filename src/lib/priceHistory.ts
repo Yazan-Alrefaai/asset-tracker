@@ -113,7 +113,7 @@ export function priceSeries(a: Pick<Asset, 'type' | 'symbol'>, rows: AssetPrice[
     points,
     canSwitch: !dollarRate && usd.length > 0 && syp.length > 0,
     first: points[0]?.date ?? null,
-    last: points.at(-1)?.date ?? null,
+    last: points[points.length - 1]?.date ?? null,
     days: points.length,
   };
 }

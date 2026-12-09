@@ -61,6 +61,28 @@ function detectDelimiter(s: string): ',' | ';' {
 }
 
 /**
+ * Text a spreadsheet runs as a formula when a cell starts with it (OWASP: = + - @ tab CR), also after
+ * apostrophes, so that text which already starts with one comes back unchanged too.
+ */
+const FORMULA_START = /^'*[=+\-@\t\r]/;
+
+/**
+ * One cell for a CSV file. Text that a spreadsheet would run as a formula (a phone number "+963…", a note
+ * "=HYPERLINK(…)" from an imported file) gets a leading "'", which keeps it text; numbers are written as
+ * they are, so a negative number stays a number. A cell with a comma, quote or line break is quoted.
+ */
+export function csvCell(v: unknown): string {
+  let s = v == null ? '' : String(v);
+  if (typeof v === 'string' && FORMULA_START.test(s)) s = `'${s}`;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/** A text cell as it was before csvCell kept it from being run as a formula: the "'" it added comes off. */
+export function cellText(cell: string): string {
+  return cell.startsWith("'") && FORMULA_START.test(cell) ? cell.slice(1) : cell;
+}
+
+/**
  * True when the text was decoded from a non-UTF-8 file (Excel's plain "CSV" save turns Arabic into
  * another encoding): the decoder leaves replacement characters behind.
  */

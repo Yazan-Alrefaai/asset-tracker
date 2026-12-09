@@ -1,8 +1,9 @@
-import { ChevronDown, Fingerprint } from 'lucide-react';
+import { ChevronDown, Fingerprint, FolderOpen } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useT } from '../i18n';
-import { normalizePin, PIN_MAX, validPin, type LockError } from '../lib/lock';
+import { MAX_WAIT_SECONDS, normalizePin, PIN_MAX, validPin, type LockError } from '../lib/lock';
 import { isMac, isTauri } from '../lib/platform';
+import { openDataFolder } from '../state/files';
 import { forgotPin, unlockWithBiometric, unlockWithPin } from '../state/lock';
 import { toast, useStore } from '../state/store';
 import { Button, cx } from './ui';
@@ -19,7 +20,12 @@ function useWait(initialSeconds: number) {
   const left = Math.max(0, Math.ceil((until - now) / 1000));
   useEffect(() => {
     if (until <= Date.now()) return;
-    const id = setInterval(() => setNow(Date.now()), 250);
+    const id = setInterval(() => {
+      const t = Date.now();
+      // A clock set back during the wait must not stretch it (and keep the PIN box off) by as much.
+      if (until - t > MAX_WAIT_SECONDS * 1000) setUntil(t + MAX_WAIT_SECONDS * 1000);
+      setNow(t);
+    }, 250);
     return () => clearInterval(id);
   }, [until]);
   const start = useCallback((seconds: number) => {
@@ -42,6 +48,8 @@ export function LockScreen() {
   const [touchBusy, setTouchBusy] = useState(false);
   const [forgotOpen, setForgotOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
+  /** The Mac password did not turn the lock off: show the other way back in as well. */
+  const [macResetFailed, setMacResetFailed] = useState(false);
   const { left, start } = useWait(lock?.waitSeconds ?? 0);
   const waiting = left > 0;
   const canTouch = !!lock?.biometric && !!lock.biometricAvailable;
@@ -157,13 +165,26 @@ export function LockScreen() {
       window.location.hash = '#/settings';
     } catch (e) {
       const err = e as LockError;
-      if (err.code !== 'cancel' && err.code !== 'fallback') setMsg(err.detail ? `${t.common.somethingWrong}: ${err.detail}` : t.common.somethingWrong);
+      // "unavailable": this Mac has no login password to ask for; "failed": it was not accepted. After
+      // a cancel the owner may not know that password either, so the other way back in shows in all cases.
+      setMacResetFailed(true);
+      if (err.code === 'unavailable' || err.code === 'failed') setMsg(t.lock.forgotMacFailed);
+      else if (err.code !== 'cancel' && err.code !== 'fallback') setMsg(err.detail ? `${t.common.somethingWrong}: ${err.detail}` : t.common.somethingWrong);
     } finally {
       setResetBusy(false);
     }
   }
 
   const macReset = isTauri && isMac;
+  // Desktop app: quit, then delete lock.json next to the data. The button opens that folder.
+  const deleteLockFile = (
+    <>
+      <p>{t.lock.forgotOther}</p>
+      <Button size="sm" className="mt-2" icon={<FolderOpen className="h-3.5 w-3.5" />} onClick={() => void openDataFolder()}>
+        {t.settings.openFolder}
+      </Button>
+    </>
+  );
 
   return (
     <main className="flex h-full items-center justify-center overflow-y-auto p-6">
@@ -229,9 +250,12 @@ export function LockScreen() {
                 <Button size="sm" className="mt-2" loading={resetBusy} onClick={() => void reset()}>
                   {t.lock.forgotGo}
                 </Button>
+                {macResetFailed && <div className="mt-3 border-t border-line pt-2.5">{deleteLockFile}</div>}
               </>
+            ) : isTauri ? (
+              deleteLockFile
             ) : (
-              <p>{isTauri ? t.lock.forgotOther : t.lock.forgotDemo}</p>
+              <p>{t.lock.forgotDemo}</p>
             )}
           </div>
         </div>

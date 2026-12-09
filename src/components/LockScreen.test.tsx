@@ -59,6 +59,19 @@ describe('lock screen', () => {
     expect(screen.getByRole('alert').textContent).toBe('');
   });
 
+  it('never counts down more than 5 minutes when the clock is set back during a wait', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const now = Date.now();
+    useStore.setState({ lock: locked({ waitSeconds: 30 }) });
+    render(<LockScreen />);
+    expect(screen.getByText('0:30')).toBeTruthy();
+    vi.setSystemTime(now - 3600_000); // corrected one hour back
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(screen.getByText('5:00')).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(300_000));
+    expect((screen.getByLabelText('PIN') as HTMLInputElement).disabled).toBe(false);
+  });
+
   it('keeps a wait that was running before a restart', () => {
     useStore.setState({ lock: locked({ waitSeconds: 90 }) });
     render(<LockScreen />);

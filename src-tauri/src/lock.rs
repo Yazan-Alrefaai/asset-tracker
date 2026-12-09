@@ -166,16 +166,35 @@ impl LockState {
     }
 
     pub fn status(&self, now: u64, biometric_available: bool) -> LockStatus {
-        self.with(|i| LockStatus {
-            enabled: i.file.pin.is_some(),
-            locked: i.locked && i.file.pin.is_some(),
-            biometric: i.file.biometric && i.file.pin.is_some(),
-            biometric_available,
-            wait_seconds: i.file.wait_until.saturating_sub(now).min(MAX_WAIT_SECS),
-            tries_left: FREE_TRIES
-                .saturating_sub(i.file.failures)
-                .max(if i.file.failures >= FREE_TRIES { 1 } else { 0 }),
+        self.with(|i| {
+            self.clamp_wait(i, now);
+            LockStatus {
+                enabled: i.file.pin.is_some(),
+                locked: i.locked && i.file.pin.is_some(),
+                biometric: i.file.biometric && i.file.pin.is_some(),
+                biometric_available,
+                wait_seconds: i.file.wait_until.saturating_sub(now).min(MAX_WAIT_SECS),
+                tries_left: FREE_TRIES
+                    .saturating_sub(i.file.failures)
+                    .max(if i.file.failures >= FREE_TRIES { 1 } else { 0 }),
+            }
         })
+    }
+
+    /// A wait is never longer than MAX_WAIT_SECS. One that ends further away means the clock was set
+    /// back during it: it then ends MAX_WAIT_SECS from now, and is saved like that, so the countdown
+    /// shown and the next PIN try agree. Must be called with the state held.
+    fn clamp_wait(&self, i: &mut Inner, now: u64) {
+        let latest = now.saturating_add(MAX_WAIT_SECS);
+        if i.file.wait_until > latest {
+            let next = LockFile {
+                wait_until: latest,
+                ..i.file.clone()
+            };
+            // Best effort: if the file cannot be written, the shorter wait still holds until a restart.
+            let _ = self.save(&next);
+            i.file = next;
+        }
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -187,6 +206,7 @@ impl LockState {
         let Some(hash) = i.file.pin.clone() else {
             return Err(LockError::new("not-enabled"));
         };
+        self.clamp_wait(i, now);
         let wait = i.file.wait_until.saturating_sub(now).min(MAX_WAIT_SECS);
         if wait > 0 {
             return Err(LockError {
@@ -695,6 +715,45 @@ mod tests {
         .unwrap();
         let s = LockState::load(&dir);
         assert_eq!(s.status(0, false).wait_seconds, MAX_WAIT_SECS);
+    }
+
+    #[test]
+    fn the_right_pin_opens_5_minutes_after_the_clock_was_set_back_during_a_wait() {
+        let dir = temp_dir("clock-back");
+        let s = LockState::load(&dir);
+        s.enable("1357", false).unwrap();
+        s.lock();
+        let t: u64 = 1_796_000_000;
+        for _ in 1..FREE_TRIES {
+            let _ = s.unlock_with_pin("0000", t);
+        }
+        assert_eq!(s.unlock_with_pin("0000", t).unwrap_err().code, "wait");
+        // The clock is corrected one hour back (NTP or by hand): the lock screen says 5 minutes...
+        let back = t - 3600;
+        assert_eq!(s.status(back, false).wait_seconds, MAX_WAIT_SECS);
+        let text = std::fs::read_to_string(dir.join(LOCK_FILE)).unwrap();
+        let saved: LockFile = serde_json::from_str(&text).unwrap();
+        assert!(
+            saved.wait_until <= back + MAX_WAIT_SECS,
+            "saved: {}",
+            saved.wait_until
+        );
+        // ...and after those 5 minutes the right PIN opens.
+        assert_eq!(s.unlock_with_pin("1357", back + MAX_WAIT_SECS + 1), Ok(()));
+
+        // The same when the first look after the change is a PIN try (here after a restart).
+        s.lock();
+        for _ in 1..FREE_TRIES {
+            let _ = s.unlock_with_pin("0000", t);
+        }
+        let _ = s.unlock_with_pin("0000", t);
+        let again = LockState::load(&dir);
+        let e = again.unlock_with_pin("1357", back).unwrap_err();
+        assert_eq!((e.code, e.wait_seconds), ("wait", MAX_WAIT_SECS));
+        assert_eq!(
+            again.unlock_with_pin("1357", back + MAX_WAIT_SECS + 1),
+            Ok(())
+        );
     }
 
     #[test]
