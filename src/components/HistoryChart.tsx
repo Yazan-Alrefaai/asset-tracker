@@ -1,6 +1,6 @@
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useT } from '../i18n';
-import { fmtShortDate, intlLocale, priceAxis } from '../lib/format';
+import { fmtShortDate, priceAxis } from '../lib/format';
 import { useFmt } from './Money';
 
 export interface HistoryPoint {
@@ -67,13 +67,18 @@ export function HistoryChart({
   const t = useT();
   const f = useFmt();
   if (points.length < 2) return <p className="py-10 text-center text-sm text-muted">{emptyText ?? t.dashboard.historyEmpty}</p>;
-  // 3 significant digits keep neighbouring ticks apart on a narrow range (1.13K, 1.15K… not 1.1K, 1.2K, 1.2K).
-  // Prices can move less than that (gold at $101.30, then $101.80), so their decimals follow the range.
+  // Round ticks with the decimals their step needs, so neighbouring labels never read the same: a week
+  // from $120,000 to $120,900 reads 120K, 120.25K, 120.5K… (not 120K, 120K, 121K), SHIB reads 0.0000125.
   const values = points.map((p) => p.value).concat(reference && !f.privacy ? [reference.value] : []);
   const lo = Math.min(...values);
   const hi = Math.max(...values);
-  const axis = open ? priceAxis(lo, hi, f.lang) : null;
-  const tick = axis ? axis.format : new Intl.NumberFormat(intlLocale(f.lang), { notation: 'compact', maximumSignificantDigits: 3 }).format;
+  const axis = priceAxis(lo, hi, f.lang);
+  const tickLabel = (v: number) => (f.privacy && !open ? '•••' : axis.format(v));
+  // Wide enough for the longest label, which ends 8px before the axis line: at 11px a digit or letter is
+  // at most about 6.6px wide, a separator or space 3px. 56px fits most labels; a SHIB price such as
+  // 0.0000125 or an Arabic "120.25 ألف" needs more, or its first digits are cut off.
+  const labelWidth = (s: string) => [...s].reduce((w, c) => w + (/[.,\s]/.test(c) ? 3 : 6.6), 0);
+  const width = Math.max(56, Math.ceil(8 + Math.max(...axis.ticks.map((v) => labelWidth(tickLabel(v))))));
   // The label goes on the side of its line that has more room.
   const labelAbove = reference != null && reference.value < (lo + hi) / 2;
   return (
@@ -90,13 +95,13 @@ export function HistoryChart({
             minTickGap={28}
           />
           <YAxis
-            tickFormatter={(v: number) => (f.privacy && !open ? '•••' : tick(v))}
+            tickFormatter={tickLabel}
             tick={{ fontSize: 11, fill: 'var(--chart-axis)' }}
             tickLine={false}
             axisLine={false}
-            width={56}
-            domain={axis ? [axis.ticks[0], axis.ticks[axis.ticks.length - 1]] : ['auto', 'auto']}
-            ticks={axis?.ticks}
+            width={width}
+            domain={[axis.ticks[0], axis.ticks[axis.ticks.length - 1]]}
+            ticks={axis.ticks}
           />
           <Tooltip content={<Tip currency={currency} open={open} />} cursor={{ stroke: 'var(--chart-axis)', strokeWidth: 1 }} />
           {reference && !f.privacy && (

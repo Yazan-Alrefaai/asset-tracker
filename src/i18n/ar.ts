@@ -1,29 +1,34 @@
 import type { Messages } from './en';
 
-/** "ثانية واحدة", "ثانيتان", "5 ثوانٍ", "30 ثانية" */
-function arSeconds(n: number): string {
-  if (n === 1) return 'ثانية واحدة';
-  if (n === 2) return 'ثانيتان';
+/**
+ * Picks the Arabic form for a count, from [one, two, few, many, other] ("#" stands for the number):
+ * 1 and 2 have their own words; 3 to 10 take the plural ("5 أيام"); 11 to 99 the singular with
+ * tanween ("15 يوماً"); 0, 100, 101 and 102 the plain singular ("100 يوم"). Past 100 the last two
+ * digits decide ("103 أيام", "111 يوماً"). Fractions take the plain singular too.
+ */
+function arCount(n: number, [one, two, few, many, other]: readonly [string, string, string, string, string]): string {
+  if (n === 1) return one;
+  if (n === 2) return two;
   const r = n % 100;
-  return r >= 3 && r <= 10 ? `${n} ثوانٍ` : `${n} ثانية`;
+  let form = other;
+  if (Number.isInteger(n) && r >= 3 && r <= 10) form = few;
+  else if (Number.isInteger(n) && r >= 11) form = many;
+  return form.replace('#', String(n));
 }
 
-/** "دقيقة واحدة", "دقيقتان", "5 دقائق", "15 دقيقة" */
+/** "ثانية واحدة", "ثانيتين", "5 ثوانٍ", "30 ثانية". Said after "بعد", so the dual is genitive. */
+function arSeconds(n: number): string {
+  return arCount(n, ['ثانية واحدة', 'ثانيتين', '# ثوانٍ', '# ثانية', '# ثانية']);
+}
+
+/** "دقيقة واحدة", "دقيقتين", "5 دقائق", "15 دقيقة". Said after "بعد", so the dual is genitive. */
 function arMinutes(n: number): string {
-  if (n === 1) return 'دقيقة واحدة';
-  if (n === 2) return 'دقيقتان';
-  const r = n % 100;
-  return r >= 3 && r <= 10 ? `${n} دقائق` : `${n} دقيقة`;
+  return arCount(n, ['دقيقة واحدة', 'دقيقتين', '# دقائق', '# دقيقة', '# دقيقة']);
 }
 
 /** "يوم واحد", "يومان", "5 أيام", "12 يوماً", "100 يوم" */
 function arDays(n: number): string {
-  if (n === 1) return 'يوم واحد';
-  if (n === 2) return 'يومان';
-  const r = n % 100;
-  if (r >= 3 && r <= 10) return `${n} أيام`;
-  if (r >= 11) return `${n} يوماً`;
-  return `${n} يوم`;
+  return arCount(n, ['يوم واحد', 'يومان', '# أيام', '# يوماً', '# يوم']);
 }
 
 export const ar: Messages = {
@@ -62,11 +67,19 @@ export const ar: Messages = {
     allPortfolios: 'كل المحافظ',
     required: 'مطلوب',
     mustBePositive: 'يجب أن يكون أكبر من صفر',
+    notNegative: 'يجب أن يكون صفراً أو أكثر',
     enterNumber: 'أدخل رقماً',
+    dateTooEarly: 'أدخل السنة كاملة (1900 أو بعدها)',
+    dateInFuture: 'لا يمكن أن يكون التاريخ في المستقبل',
+    readAs: (v: string) => `يُقرأ على أنه ${v}`,
     somethingWrong: 'حدث خطأ ما',
     old: (n: string) => `${n} قديمة`,
     browserDemo: 'نسخة تجريبية في المتصفح: البيانات محفوظة في هذا المتصفح فقط.',
+    notSavedTitle: 'لا تُحفظ تغييراتك',
+    notSavedBody: 'لم تعد في هذا المتصفح مساحة لبيانات التطبيق (أو أنه لا يسمح بالحفظ)، لذا ستضيع آخر تغييراتك عند إعادة تحميل الصفحة. صدّر نسخة احتياطية من صفحة الإعدادات للاحتفاظ بها.',
+    notSavedAction: 'فتح الإعدادات',
     undo: 'تراجع',
+    undoFailed: 'تعذّر التراجع',
     crashTitle: 'حدثت مشكلة في هذه الصفحة',
     crashBody: 'بياناتك بأمان. أعد تحميل التطبيق، أو افتح صفحة أخرى من القائمة الجانبية. إذا تكررت المشكلة، انسخ التفاصيل وأرسلها للدعم.',
     reload: 'إعادة التحميل',
@@ -130,6 +143,8 @@ export const ar: Messages = {
     today: 'اليوم',
     sinceDay: (d: string) => `منذ ${d}`,
     ranges: { '1W': 'أسبوع', '1M': 'شهر', '3M': '3 أشهر', '1Y': 'سنة', ALL: 'الكل' },
+    chartCurrency: 'عملة الرسم',
+    chartRange: 'فترة الرسم',
     gainNote: 'حركة الأسعار فقط: المال الذي تضيفه أو تسحبه لا يُحتسب.',
     historyEmpty: 'يمتلئ هذا الرسم يوماً بعد يوم مع استخدامك للتطبيق.',
     holdings: 'أصولك',
@@ -144,7 +159,7 @@ export const ar: Messages = {
     colValue: 'القيمة',
     colPnl: 'الربح / الخسارة',
     sortBy: (col: string) => `رتّب حسب ${col}`,
-    missing: (n: number) => (n === 1 ? 'أصل واحد بلا سعر بعد' : `${n} أصول بلا سعر بعد`),
+    missing: (n: number) => arCount(n, ['أصل واحد بلا سعر بعد', 'أصلان بلا سعر بعد', '# أصول بلا سعر بعد', '# أصلاً بلا سعر بعد', '# أصل بلا سعر بعد']),
     soldOut: 'مُباع',
     share: 'النسبة',
   },
@@ -168,6 +183,15 @@ export const ar: Messages = {
     colPnl: 'الربح / الخسارة',
     pnlHint: 'الربح / الخسارة: كل عملية شراء مقارنةً بسعر اليوم (مع الرسوم)، وكل عملية بيع تُظهر الربح الذي حققته.',
     vsAvgCost: 'مقارنةً بمتوسط تكلفتك',
+    breakEven: {
+      title: 'سعر التعادل',
+      line: (market: string, at: string, unit: string) => `يدفع السوق اليوم ${market} لكل ${unit}، وتسترد ما دفعته عند ${at} لكل ${unit}.`,
+      rise: (pct: string) => `يجب أن يرتفع السعر بنسبة ${pct} حتى يعيد إليك البيع ما دفعته.`,
+      reached: 'البيع بسعر اليوم يعيد إليك ما دفعته.',
+      makingCharge: (amount: string, unit: string, metal: 'gold' | 'silver') =>
+        `يشمل سعر التعادل ${amount} لكل ${unit} من أجور الصياغة. يدفع المشتري ثمن ${metal === 'gold' ? 'الذهب' : 'الفضة'} فقط، لذلك لا تُسترد أجور الصياغة عند البيع.`,
+      fees: (amount: string, unit: string) => `يشمل سعر التعادل ${amount} لكل ${unit} من الرسوم، وهي لا تُسترد عند البيع.`,
+    },
     buy: 'شراء',
     sell: 'بيع',
     editAsset: 'تعديل الأصل',
@@ -225,6 +249,8 @@ export const ar: Messages = {
     titleBuy: 'إضافة شراء',
     titleSell: 'إضافة بيع',
     titleEdit: 'تعديل العملية',
+    kind: 'نوع العملية',
+    priceMode: 'طريقة إدخال السعر',
     date: 'التاريخ',
     amount: (unit: string) => `الكمية (${unit})`,
     perUnit: (unit: string) => `سعر الوحدة (${unit})`,
@@ -240,6 +266,8 @@ export const ar: Messages = {
     usdRate: (cur: string) => `سعر الدولار بالـ${cur} في ذلك اليوم`,
     sypRate: 'سعر الدولار بالليرة السورية (الجديدة) في ذلك اليوم',
     sypRateHelp: 'يُستخدم لعرض ربحك بالليرة السورية. معبأ مسبقاً بسعر السوق اليوم؛ عدّله للتواريخ القديمة.',
+    backdatedRate: (date: string, paidInPounds: boolean) =>
+      `هذا سعر الدولار اليوم. ليكون ربحك ${paidInPounds ? 'بالدولار' : 'بالليرة'} صحيحاً، اكتب سعره في ${date}.`,
     oldNote: 'ستُحفظ المبالغ بالليرة الجديدة (÷100).',
     notes: 'ملاحظات',
     total: 'الإجمالي',
@@ -296,8 +324,19 @@ export const ar: Messages = {
     add: 'محفظة جديدة',
     name: 'الاسم',
     kind: 'النوع',
-    assets: (n: number) => (n === 1 ? 'أصل واحد' : n === 2 ? 'أصلان' : n <= 10 ? `${n} أصول` : `${n} أصلاً`),
-    confirmDelete: (name: string) => `هل تريد حذف المحفظة «${name}» مع كل أصولها وعملياتها؟ لا يمكن التراجع عن ذلك.`,
+    assets: (n: number) => arCount(n, ['أصل واحد', 'أصلان', '# أصول', '# أصلاً', '# أصل']),
+    confirmDelete: (name: string, c: { assets: number; txs: number; entries: number; rules: number }) => {
+      const parts = [
+        c.assets ? arCount(c.assets, ['أصل واحد', 'أصلان', '# أصول', '# أصلاً', '# أصل']) : '',
+        c.txs ? arCount(c.txs, ['عملية شراء أو بيع واحدة', 'عمليتا شراء وبيع', '# عمليات شراء وبيع', '# عملية شراء وبيع', '# عملية شراء وبيع']) : '',
+        c.entries
+          ? arCount(c.entries, ['قيد واحد في الدخل والمصاريف', 'قيدان في الدخل والمصاريف', '# قيود في الدخل والمصاريف', '# قيداً في الدخل والمصاريف', '# قيد في الدخل والمصاريف'])
+          : '',
+        c.rules ? arCount(c.rules, ['قيد متكرر واحد', 'قيدان متكرران', '# قيود متكررة', '# قيداً متكرراً', '# قيد متكرر']) : '',
+      ].filter(Boolean);
+      if (!parts.length) return `هل تريد حذف المحفظة «${name}»؟ لا يمكن التراجع عن ذلك.`;
+      return `هل تريد حذف المحفظة «${name}» مع كل ما فيها: ${parts.join('، و')}؟ لا يمكن التراجع عن ذلك.`;
+    },
     lastOne: 'تحتاج إلى محفظة واحدة على الأقل.',
     hint: 'افصل أموالك الشخصية عن أموال العمل. يمكن للوحة التحكم عرض محفظة واحدة أو كل المحافظ معاً.',
   },
@@ -312,7 +351,7 @@ export const ar: Messages = {
     mainCurrency: 'العملة الرئيسية',
     showOldSyp: 'إظهار الليرة القديمة أيضاً',
     refresh: 'تحديث الأسعار كل',
-    minutes: (n: number) => (n === 1 ? 'دقيقة' : n === 2 ? 'دقيقتين' : `${n} دقائق`),
+    minutes: (n: number) => arCount(n, ['دقيقة', 'دقيقتين', '# دقائق', '# دقيقة', '# دقيقة']),
     data: 'بياناتك',
     dataInfo: 'كل شيء محفوظ على هذا الجهاز فقط. لا يُرسل أي شيء إلى أي مكان عدا طلبات الأسعار.',
     dataFile: 'ملف البيانات',
@@ -329,6 +368,22 @@ export const ar: Messages = {
     imported: 'تم استيراد النسخة الاحتياطية',
     exported: 'تم حفظ الملف',
     invalidBackup: 'هذا الملف ليس نسخة احتياطية من متتبع الأصول.',
+    newerBackup: 'هذه النسخة من إصدار أحدث من التطبيق، فلا يمكن استيرادها هنا. حدّث متتبع الأصول ثم حاول مجدداً.',
+    importPreview: {
+      made: 'تاريخ الإنشاء',
+      dateUnknown: 'تاريخ غير معروف',
+      format: 'صيغة النسخة',
+      inBackup: 'في النسخة الاحتياطية',
+      inApp: 'في التطبيق الآن',
+      portfolios: 'المحافظ',
+      assets: 'الأصول',
+      transactions: 'عمليات الشراء والبيع',
+      cashflows: 'قيود الدخل والمصاريف',
+      alerts: 'تنبيهات الأسعار',
+      safetyCopy: 'تُحفظ نسخة من بياناتك الحالية أولاً لتعود إليها إن أردت.',
+      noCopy: 'لا تحتفظ النسخة التجريبية في المتصفح بنسخة من بياناتك الحالية: صدّر نسخة احتياطية أولاً إن كنت قد تحتاج إليها.',
+      replace: 'استبدال كل البيانات',
+    },
     about: 'حول التطبيق',
     version: (v: string) => `الإصدار ${v}`,
     license: 'مجاني ومفتوح المصدر (رخصة MIT).',
@@ -377,6 +432,8 @@ export const ar: Messages = {
     below: 'أقل من',
     value: 'السعر',
     now: (v: string) => `الآن: ${v}`,
+    away: (pct: string) => `على بُعد ${pct}`,
+    reached: 'بلغ خط التنبيه',
     alreadyMet: 'هذا الشرط متحقق الآن، لذلك سيصلك التنبيه فوراً.',
     repeat: 'نبّهني في كل مرة يتجاوز فيها السعر (وليس مرة واحدة فقط)',
     note: 'ملاحظة',
@@ -427,8 +484,10 @@ export const ar: Messages = {
     debtsHelp: 'تُخصم قبل حساب الزكاة.',
     due: 'الزكاة المستحقة',
     notDue: 'لا زكاة مستحقة',
+    notWorkedOut: 'لم تُحسب الزكاة بعد',
     belowNisab: 'مالك الخاضع للزكاة أقل من النصاب.',
     noPrices: 'بانتظار أسعار الذهب والفضة لحساب النصاب.',
+    noDebtsRate: (code: string) => `بانتظار سعر صرف ${code} لخصم ديونك.`,
     wealth: 'المال الخاضع للزكاة',
     afterDebts: 'بعد خصم الديون',
     nisab: 'النصاب',
@@ -464,7 +523,11 @@ export const ar: Messages = {
     kept: (pct: string) => `وفّرت ${pct} من دخلك`,
     overspent: (pct: string) => `صرفت أكثر من دخلك بنسبة ${pct}`,
     perMonth: (v: string) => `≈ ${v} شهرياً`,
-    entries: (n: number) => (n === 1 ? 'قيد واحد' : n === 2 ? 'قيدان' : n <= 10 ? `${n} قيود` : `${n} قيداً`),
+    vsMonth: (change: string, month: string, sameDays: boolean) =>
+      sameDays ? `${change} مقارنةً بالفترة نفسها من ${month}` : `${change} مقارنةً ب${month}`,
+    vsYear: (change: string, year: string, sameDays: boolean) =>
+      sameDays ? `${change} مقارنةً بالفترة نفسها من عام ${year}` : `${change} مقارنةً بعام ${year}`,
+    entries: (n: number) => arCount(n, ['قيد واحد', 'قيدان', '# قيود', '# قيداً', '# قيد']),
     period: 'الفترة',
     thisMonth: 'هذا الشهر',
     lastMonth: 'الشهر الماضي',
@@ -502,6 +565,7 @@ export const ar: Messages = {
       titleIncome: 'إضافة دخل',
       titleExpense: 'إضافة مصروف',
       titleEdit: 'تعديل القيد',
+      kind: 'نوع القيد',
       date: 'التاريخ',
       amount: 'المبلغ',
       currency: 'العملة',
@@ -555,13 +619,13 @@ export const ar: Messages = {
     remove: 'إيقاف التكرار',
     confirmRemove: 'إيقاف هذا القيد المتكرر؟ القيود التي أضافها تبقى.',
     added: (n: number) =>
-      n === 1 ? 'أُضيف قيد متكرر واحد' : n === 2 ? 'أُضيف قيدان متكرران' : n <= 10 ? `أُضيفت ${n} قيود متكررة` : `أُضيف ${n} قيداً متكرراً`,
+      arCount(n, ['أُضيف قيد متكرر واحد', 'أُضيف قيدان متكرران', 'أُضيفت # قيود متكررة', 'أُضيف # قيداً متكرراً', 'أُضيف # قيد متكرر']),
     badge: 'يتكرر كل شهر',
   },
   importFlows: {
     button: 'استيراد (.csv)',
     title: 'استيراد الدخل والمصاريف',
-    toAdd: (n: number) => (n === 1 ? 'سيُضاف قيد واحد' : n === 2 ? 'سيُضاف قيدان' : n <= 10 ? `ستُضاف ${n} قيود` : `سيُضاف ${n} قيداً`),
+    toAdd: (n: number) => arCount(n, ['سيُضاف قيد واحد', 'سيُضاف قيدان', 'ستُضاف # قيود', 'سيُضاف # قيداً', 'سيُضاف # قيد']),
     duplicates: (n: number) => `موجودة مسبقاً في التطبيق وسيتم تخطيها: ${n}`,
     problems: (n: number) => `صفوف تعذّرت قراءتها: ${n}`,
     row: (n: number) => `الصف ${n}`,
@@ -572,10 +636,11 @@ export const ar: Messages = {
       amount: 'يجب أن يكون المبلغ رقماً أكبر من صفر',
       currency: 'يجب أن تكون العملة رمزاً مثل USD أو SYP',
       rate: 'سعر الدولار ناقص لهذه العملة',
+      unclear: 'يمكن قراءة أحد الأرقام بطريقتين (فقد تعني 1.500 العدد 1.5 أو 1500): اكتبه دون فواصل الآلاف، أو أضف صفراً بعد منازله العشرية (1.5000)',
     },
     unknownPortfolio: (names: string) => `محفظة غير موجودة: ${names}. أضف قيودها إلى:`,
     preview: 'أول القيود',
-    confirm: (n: number) => (n === 1 ? 'إضافة قيد واحد' : `إضافة ${n}`),
+    confirm: (n: number) => arCount(n, ['إضافة قيد واحد', 'إضافة قيدين', 'إضافة # قيود', 'إضافة # قيداً', 'إضافة # قيد']),
     nothingNew: 'لا جديد للإضافة: كل ما في هذا الملف موجود في التطبيق.',
     added: (n: number) => (n === 1 ? 'استُورد قيد واحد' : `القيود المستوردة: ${n}`),
     encoding:
@@ -623,7 +688,12 @@ export const ar: Messages = {
     over: (v: string) => `تجاوزت الميزانية بـ ${v}`,
     used: (pct: string) => `استُخدم ${pct}`,
     daysLeft: (n: number) =>
-      n === 1 ? 'بقي يوم واحد من الشهر' : n === 2 ? 'بقي يومان من الشهر' : n <= 10 ? `بقيت ${n} أيام من الشهر` : `بقي ${n} يوماً من الشهر`,
+      arCount(n, ['بقي يوم واحد من الشهر', 'بقي يومان من الشهر', 'بقيت # أيام من الشهر', 'بقي # يوماً من الشهر', 'بقي # يوم من الشهر']),
+    perDay: (v: string, until: string) => `يمكنك صرف ${v} يومياً حتى ${until}`,
+    perDayToday: (v: string) => `يمكنك صرف ${v} اليوم`,
+    pace: (projected: string, limit: string) => `بهذه الوتيرة: ${projected} من ${limit} بنهاية الشهر`,
+    paceHint: 'تُحتسب القيود المتكررة مرة واحدة، ومنها المستحقة لاحقاً هذا الشهر، ويُقدَّر الباقي حسب وتيرة صرفك حتى الآن.',
+    upcoming: (v: string) => `مصاريف متكررة مستحقة لاحقاً هذا الشهر: ${v}`,
     nearTitle: 'استخدمت 80% من ميزانيتك الشهرية',
     overTitle: 'تجاوزت ميزانيتك الشهرية',
     body: (spent: string, limit: string) => `صرفت ${spent} من ${limit} هذا الشهر.`,
@@ -634,7 +704,11 @@ export const ar: Messages = {
     title: 'صندوق الطوارئ',
     set: 'تحديد الهدف',
     edit: 'تعديل الهدف',
-    months: (v: number, s: string) => (v >= 3 && v <= 10 ? `${s} أشهر` : v > 10 ? `${s} شهراً` : `${s} شهر`),
+    // By the last two digits like any count ("103 أشهر", "100 شهر"); fractions keep their range ("3.5 أشهر").
+    months: (v: number, s: string) => {
+      const r = v % 100;
+      return r >= 3 && r <= 10 ? `${s} أشهر` : r > 10 ? `${s} شهراً` : `${s} شهر`;
+    },
     coveredBy: 'من المصاريف تغطيها نقودك',
     cash: (v: string) => `النقد: ${v}`,
     perMonth: (v: string) => `المصاريف: ${v} في الشهر`,
@@ -648,11 +722,13 @@ export const ar: Messages = {
     noSpending: 'يلزم شهر كامل من المصاريف، أو مبلغ شهري تحدده أنت.',
     noRate: 'لا يوجد سعر للدولار بعد، فلا يمكن مقارنة مبلغ بالليرة السورية مع نقودك.',
     missing: (n: number) =>
-      n === 1
-        ? 'أصل نقدي واحد ليس له سعر بعد ولم يُحتسب.'
-        : n === 2
-          ? 'أصلان نقديان ليس لهما سعر بعد ولم يُحتسبا.'
-          : `${n} أصول نقدية ليس لها سعر بعد ولم تُحتسب.`,
+      arCount(n, [
+        'أصل نقدي واحد ليس له سعر بعد ولم يُحتسب.',
+        'أصلان نقديان ليس لهما سعر بعد ولم يُحتسبا.',
+        '# أصول نقدية ليس لها سعر بعد ولم تُحتسب.',
+        '# أصلاً نقدياً ليس لها سعر بعد ولم تُحتسب.',
+        '# أصل نقدي ليس لها سعر بعد ولم تُحتسب.',
+      ]),
     hint: 'القاعدة الشائعة: مصاريف 3 إلى 6 أشهر، معظمها بالدولار. هذه ليست نصيحة مالية.',
     progress: (covered: string, n: number) => `${covered} من ${n === 12 ? '12 شهراً' : `${n} أشهر`}`,
     target: 'الهدف',
@@ -684,7 +760,7 @@ export const ar: Messages = {
     touchIdReason: 'فتح متتبع الأصول',
     usePin: 'استخدام الرمز السري',
     wrongPin: (n: number) =>
-      n === 1 ? 'الرمز غير صحيح. بقيت محاولة واحدة قبل انتظار قصير.' : n === 2 ? 'الرمز غير صحيح. بقيت محاولتان قبل انتظار قصير.' : `الرمز غير صحيح. بقيت ${n} محاولات قبل انتظار قصير.`,
+      `الرمز غير صحيح. ${arCount(n, ['بقيت محاولة واحدة', 'بقيت محاولتان', 'بقيت # محاولات', 'بقيت # محاولة', 'بقيت # محاولة'])} قبل انتظار قصير.`,
     wait: (s: number) =>
       `محاولات خاطئة كثيرة. حاول مجدداً بعد ${s < 60 ? arSeconds(s) : s % 60 ? `${arMinutes(Math.floor(s / 60))} و${arSeconds(s % 60)}` : arMinutes(s / 60)}.`,
     badPin: 'أدخل من 4 إلى 12 رقماً.',
@@ -694,6 +770,7 @@ export const ar: Messages = {
     forgotMac: 'سيطلب جهاز الماك كلمة سر الدخول إليه. بعدها يُلغى قفل التطبيق، ويمكنك تعيين رمز جديد من الإعدادات.',
     forgotReason: 'إلغاء قفل تطبيق متتبع الأصول',
     forgotOther: 'أغلق متتبع الأصول، ثم احذف الملف «lock.json» من مجلد بياناته. بياناتك لا تتأثر.',
+    forgotMacFailed: 'تعذّر إلغاء قفل التطبيق بكلمة سر الماك.',
     forgotGo: 'استخدام كلمة سر الماك',
     forgotDemo: 'النسخة التجريبية في المتصفح: مسح بيانات هذا الموقع من المتصفح يزيل القفل، ويزيل معه البيانات التجريبية.',
     resetDone: 'أُلغي قفل التطبيق. فعّله مجدداً من الإعدادات برمز جديد.',

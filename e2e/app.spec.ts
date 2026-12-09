@@ -1,4 +1,4 @@
-import { dateMonthsAgo, expect, openApp, PRICES, test } from './fixtures';
+import { dateMonthsAgo, expect, openApp, PRICES, test, waitForAppStart } from './fixtures';
 
 const usd = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -32,6 +32,12 @@ test('gold: live price in the form, then profit at today’s price', async ({ pa
   await expect(page.getByText(usd(value)).first()).toBeVisible();
   await expect(page.getByText(`+${usd(value - 950)}`).first()).toBeVisible();
   await expect(page.getByText('(+6.63%)').first()).toBeVisible();
+
+  // Break-even: buyers pay 15,550 ÷ 153.5 = $101.30 a gram today, and you paid $95 a gram (95 × 153.5 = SYP 14,583).
+  const breakEven = page.locator('section', { has: page.getByRole('heading', { name: 'Break-even price' }) });
+  await expect(breakEven).toContainText(`The market pays ${usd(PRICES.gold21Buy / PRICES.usdSell)}/g today; you break even at $95.00/g.`);
+  await expect(breakEven).toContainText('The market pays SYP 15,550/g today; you break even at SYP 14,583/g.');
+  await expect(breakEven).toContainText('Selling at today’s price gets back what you paid.');
 });
 
 test('income & expenses: a repeating salary fills in the months since it started', async ({ page }) => {
@@ -51,6 +57,103 @@ test('income & expenses: a repeating salary fills in the months since it started
   await page.getByLabel('Period').selectOption('all');
   await expect(page.getByText('3 entries')).toBeVisible();
   await expect(page.getByText('$2,700.00').first()).toBeVisible();
+});
+
+test('income & expenses: “This year” averages over the months since recording started, like “All time”', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-07T10:00:00+03:00'));
+  await openApp(page, '#/cashflow');
+  await page.getByRole('button', { name: 'Add income' }).first().click();
+  const form = page.getByRole('dialog', { name: 'Add income' });
+  await form.getByLabel('Date').fill('2026-10-07');
+  await form.getByLabel('Amount').fill('1000');
+  await form.getByLabel('Repeat every month on this day').check();
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toBeHidden();
+
+  // October, November and December: $3,000 over 3 months, whichever period is picked.
+  const tiles = page.locator('main .grid.grid-cols-3').first();
+  await page.getByLabel('Period').selectOption('all');
+  await expect(tiles).toContainText('$3,000.00');
+  await expect(tiles).toContainText('≈ $1,000.00 a month');
+  await page.getByLabel('Period').selectOption('y:2026');
+  await expect(tiles).toContainText('$3,000.00');
+  await expect(tiles).toContainText('≈ $1,000.00 a month');
+});
+
+test('income & expenses: each month is compared with the same days of the month before', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-07T10:00:00+03:00'));
+  await openApp(page, '#/cashflow');
+  for (const [date, amount] of [
+    ['2026-11-03', '50'],
+    ['2026-11-20', '500'],
+    ['2026-12-02', '70'],
+  ]) {
+    await page.getByRole('button', { name: 'Add expense' }).first().click();
+    const form = page.getByRole('dialog', { name: 'Add expense' });
+    await form.getByLabel('Date').fill(date);
+    await form.getByLabel('Amount').fill(amount);
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toBeHidden();
+  }
+
+  // This month so far ($70) against 1–7 November ($50), not against the whole of November.
+  const tiles = page.locator('main .grid.grid-cols-3').first();
+  await expect(tiles.getByText('+40.0% vs the same days of November 2026')).toBeVisible();
+  await expect(tiles.getByText('-$20.00 vs the same days of November 2026')).toBeVisible();
+
+  // November: recording started on the 3rd, after October, so there is nothing to compare it with.
+  await page.getByLabel('Period').selectOption('m:2026-11');
+  await expect(tiles).toContainText('$550.00');
+  await expect(tiles.getByText(/ vs /)).toHaveCount(0);
+});
+
+test('dates: a two-digit year or a day after today is refused, and the cursor goes to the date', async ({ page }) => {
+  await openApp(page, '#/cashflow');
+  await page.getByRole('button', { name: 'Add expense' }).first().click();
+  const form = page.getByRole('dialog', { name: 'Add expense' });
+  const date = form.getByLabel('Date');
+  // The date typed by hand with a two-digit year ("26"), slashes and all: the browser keeps the year as 0026.
+  // Chromium (WebView2) moves to the next part of the box by itself after two digits and skips the "/".
+  // WebKit (the Mac app's WKWebView) moves on only at the "/": without it, all six digits land in the month.
+  // Day and month come in a different order per engine and system, so only the year is checked.
+  await date.click();
+  await page.keyboard.press('Home');
+  await page.keyboard.type('12/07/26');
+  await expect(date).toHaveValue(/^0026-/);
+  await form.getByLabel('Amount').fill('70');
+  await form.getByLabel('Repeat every month on this day').check();
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form.getByText('Enter the full year (1900 or later)')).toBeVisible();
+  await expect(date).toBeFocused();
+
+  await date.fill('2099-01-01');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form.getByText('The date cannot be in the future')).toBeVisible();
+  // Nothing was saved: no catch-up of a century of months.
+  await expect(page.getByText(/repeating entr/)).toBeHidden();
+
+  await date.fill(dateMonthsAgo(1));
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('1 repeating entry added')).toBeVisible();
+});
+
+test('numbers: a decimal comma is read as the decimal point, not as thousands, and the form says so before saving', async ({ page }) => {
+  await openApp(page);
+  await page.getByRole('button', { name: 'Add asset' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /^Gold/ }).click();
+  await dialog.getByRole('button', { name: 'Add asset' }).click();
+  const buy = page.getByRole('dialog', { name: /Add buy/ });
+  await buy.getByLabel('Amount (g)').fill('2,5');
+  // The box says how it read the number before anything is saved.
+  await expect(buy.getByText('Read as 2.5')).toBeVisible();
+  await buy.getByLabel('Price per g').fill('95');
+  await buy.getByRole('button', { name: 'Save' }).click();
+  await expect(buy).toBeHidden();
+  // 2.5 g for $237.50, not 25 g for $2,375.
+  const held = page.locator('main div.rounded-xl', { has: page.getByText('You hold', { exact: true }) }).first();
+  await expect(held).toHaveText(/You hold\s*2\.5\s*g/);
+  await expect(page.getByText('$237.50').first()).toBeVisible();
 });
 
 test('budget: going over sends a warning that stays in the notification history', async ({ page }) => {
@@ -76,6 +179,30 @@ test('budget: going over sends a warning that stays in the notification history'
   await expect(history.getByText('Spent $70.00 of $60.00 this month.')).toBeVisible();
 });
 
+test('budget: the card says what is left to spend each day, and where this pace ends the month', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-07T10:00:00+03:00'));
+  await openApp(page, '#/cashflow');
+  await page.getByRole('button', { name: 'Add expense' }).first().click();
+  const form = page.getByRole('dialog', { name: 'Add expense' });
+  await form.getByLabel('Date').fill('2026-12-02');
+  await form.getByLabel('Amount').fill('70');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toBeHidden();
+
+  await page.getByRole('button', { name: 'Set monthly budget' }).click();
+  const budget = page.getByRole('dialog', { name: 'Set monthly budget' });
+  await budget.getByLabel('Spending limit per month').fill('600');
+  await budget.getByRole('button', { name: 'Save' }).click();
+  await expect(budget).toBeHidden();
+
+  // $530 left for the 25 days to 31 December; $70 in the first 7 days is $310 over the whole month.
+  await expect(page.getByText('You can spend $21.20 a day until Dec 31')).toBeVisible();
+  await expect(page.getByText('At this pace: $310.00 of $600.00 by the end of the month')).toBeVisible();
+  await page.getByRole('button', { name: 'Hide numbers' }).click();
+  await expect(page.getByText('You can spend ••••• a day until Dec 31')).toBeVisible();
+  await expect(page.getByText('At this pace: ••••• of ••••• by the end of the month')).toBeVisible();
+});
+
 test('price alert: fires right away when already true, and is kept', async ({ page }) => {
   await openApp(page, '#/alerts');
   await page.getByRole('button', { name: 'New alert' }).first().click();
@@ -88,6 +215,30 @@ test('price alert: fires right away when already true, and is kept', async ({ pa
   const history = page.locator('section', { has: page.getByRole('heading', { name: 'Recent notifications' }) });
   await expect(history.getByText('USD in Syrian pounds (buy) is above 100.00')).toBeVisible();
   await expect(page.getByText('Triggered')).toBeVisible();
+});
+
+test('price alerts say how far the price still has to move to reach the line', async ({ page }) => {
+  await openApp(page, '#/alerts');
+  // Gold is $3,600 an ounce here: a line 3% above it, set as "% from now", and one at $3,708 typed in.
+  for (const how of ['percent', 'price'] as const) {
+    await page.getByRole('button', { name: 'New alert' }).first().click();
+    const form = page.getByRole('dialog', { name: 'New alert' });
+    await form.getByLabel('Watch').selectOption('metal:XAU');
+    if (how === 'percent') {
+      await form.getByRole('radio', { name: '% from now' }).click();
+      await form.getByLabel('Percent').fill('3');
+    } else {
+      await form.getByLabel(/^Price/).fill('3708');
+    }
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toBeHidden();
+  }
+  const gold = page.getByRole('listitem').filter({ hasText: 'Gold (world price, per ounce)' });
+  await expect(gold).toHaveCount(2);
+  for (const row of await gold.all()) {
+    await expect(row).toContainText('Now: $3,600.00');
+    await expect(row.getByText('3.00% away', { exact: true })).toBeVisible();
+  }
 });
 
 test('undo brings back a deleted entry', async ({ page }) => {
@@ -111,6 +262,7 @@ test('Arabic: the whole app turns right-to-left, and stays after a reload', asyn
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
   await expect(page.getByRole('link', { name: 'لوحة التحكم' })).toBeVisible();
   await page.reload();
+  await waitForAppStart(page);
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
   await expect(page.getByRole('heading', { name: 'الإعدادات' })).toBeVisible();
 });
@@ -262,7 +414,7 @@ test('zakat: the part for gold can be given in kind', async ({ page }) => {
 });
 
 test('emergency fund: how many months of spending the cash covers, against a goal', async ({ page }) => {
-  await page.clock.setFixedTime(new Date('2026-12-06T10:00:00'));
+  await page.clock.setFixedTime(new Date('2026-12-06T10:00:00+03:00'));
   await openApp(page, '#/cashflow');
   const card = page.locator('section', { has: page.getByRole('heading', { name: 'Emergency fund' }) });
   // Before anything is recorded.
@@ -312,6 +464,7 @@ test('emergency fund: how many months of spending the cash covers, against a goa
     .poll(() => page.evaluate(() => atob(localStorage.getItem('asset-tracker:browser-db') ?? '').includes('emergencyMonthly')))
     .toBe(true);
   await page.reload();
+  await waitForAppStart(page);
   await expect(card.getByText('8.0 months')).toBeVisible();
   await expect(card.getByText('· your own amount')).toBeVisible();
 });
@@ -367,6 +520,40 @@ test('price history: one price a day, with the average cost', async ({ page }) =
   }
 });
 
+test('performance chart: a narrow range still gives every tick its own label', async ({ page }) => {
+  const btc = PRICES.btc;
+  try {
+    await page.clock.install({ time: new Date('2026-12-01T09:00:00+03:00') });
+    await openApp(page);
+    await page.getByRole('button', { name: 'Add asset' }).first().click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: /^Crypto/ }).click();
+    await dialog.getByRole('button', { name: 'Add asset', exact: true }).click();
+    const buy = page.getByRole('dialog', { name: /Add buy/ });
+    await buy.getByLabel(/^Amount/).fill('2');
+    await buy.getByLabel(/^Price per/).fill('50000');
+    await buy.getByRole('button', { name: 'Save' }).click();
+    await expect(buy).toBeHidden();
+    await page.clock.fastForward('00:00:05'); // the first day's value is saved
+    await page.clock.fastForward('00:00:01');
+    // Three more days with 2 BTC worth $120,600, $120,300 and $120,900: a +0.75% range.
+    for (const p of [60_300, 60_150, 60_450]) {
+      PRICES.btc = p;
+      await page.clock.fastForward('24:00:00');
+      for (let k = 0; k < 3; k++) await page.clock.fastForward('00:00:05');
+    }
+    await page.goto('/#/');
+    const perf = page.locator('section', { has: page.getByRole('heading', { name: 'Performance' }) });
+    await expect(perf.locator('svg.recharts-surface')).toBeVisible();
+    const ticks = await perf.locator('.recharts-yAxis-tick-labels text').allTextContents();
+    expect(ticks.length).toBeGreaterThan(1);
+    // It used to read "120K, 120K, 121K, 121K, 121K".
+    expect(new Set(ticks).size, `Y axis: ${ticks.join(' | ')}`).toBe(ticks.length);
+  } finally {
+    PRICES.btc = btc;
+  }
+});
+
 test('price history: a day a price could not update is left out, not copied from the day before', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-12-05T09:00:00+03:00') });
   await openApp(page);
@@ -393,7 +580,7 @@ test('price history: a day a price could not update is left out, not copied from
   );
   await page.clock.fastForward('24:00:00');
   await page.reload();
-  await expect(page.locator('aside').getByText('USD → SYP')).toBeVisible();
+  await waitForAppStart(page);
   await expect(card.getByText(/^First price saved on Dec 5, 2026/)).toBeVisible();
   await expect(page.locator('aside').getByText('$3,600.00')).toBeVisible(); // world gold price came in
   for (let i = 0; i < 3; i++) await page.clock.fastForward('00:00:05');

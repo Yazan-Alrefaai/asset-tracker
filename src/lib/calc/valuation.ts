@@ -21,8 +21,15 @@ function fromSyp(m: Market, syp: number, basis: ValueBasis): UnitValue {
   return { syp, usd: m.sypSell ? syp / m.sypSell : null, basis };
 }
 
+/**
+ * The asset is valued at a price you set yourself (a house, or gold at "my own price"): your own
+ * valuation, so it is hidden with your amounts while numbers are hidden.
+ */
+export const hasOwnPrice = (a: Asset): a is Asset & { manualPrice: number } =>
+  (a.type === 'manual' || a.useManualPrice) && a.manualPrice != null;
+
 export function unitValue(a: Asset, m: Market): UnitValue {
-  if ((a.type === 'manual' || a.useManualPrice) && a.manualPrice != null) {
+  if (hasOwnPrice(a)) {
     const cur = a.priceCurrency || 'USD';
     if (cur === 'SYP') return fromSyp(m, a.manualPrice, 'manual');
     const k = usdPerUnit(m, cur);
@@ -79,7 +86,7 @@ export function liveTradePrice(a: Asset, m: Market, side: 'buy' | 'sell', curren
   const pick = (q: { buy: number; sell: number }) => (side === 'buy' ? q.sell : q.buy);
   let base: { cur: string; v: number } | null = null;
 
-  if ((a.type === 'manual' || a.useManualPrice) && a.manualPrice != null) {
+  if (hasOwnPrice(a)) {
     base = { cur: a.priceCurrency || 'USD', v: a.manualPrice };
   } else if (a.type === 'gold' && m.metalPricing === 'local') {
     const purity = a.purity ?? 1;
@@ -97,6 +104,10 @@ export function liveTradePrice(a: Asset, m: Market, side: 'buy' | 'sell', curren
           : undefined
         : m.sypPer[a.symbol];
     if (currency === 'SYP' && sp) return pick(sp);
+    // Pounds paid for in dollars: the same exchange seen from the other side. Buying pounds is selling
+    // dollars at the market's "buy" rate (SYP 153 for $1, so a pound costs $1/153); selling them is
+    // buying dollars at its "sell" rate, which is how pounds are valued (below).
+    if (a.symbol === 'SYP' && side === 'buy' && m.sypBuy != null && m.sypBuy > 0) base = { cur: 'USD', v: 1 / m.sypBuy };
   }
   if (!base) {
     const u = unitValue(a, m);

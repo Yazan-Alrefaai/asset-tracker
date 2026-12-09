@@ -13,7 +13,9 @@ const NOW = Date.parse('2026-12-03T12:00:00Z');
 const hoursAgo = (h: number) => new Date(NOW - h * 3600_000).toISOString();
 const quote = (key: string, h: number) => ({ key, price: 1, currency: 'USD', source: 'x', bid: null, ask: null, asOf: null, fetchedAt: hoursAgo(h), extra: null });
 const good: GroupStatus = { running: false, lastAttempt: NOW - 60_000, lastOk: hoursAgo(5), lastError: null, failures: 0 };
-const bad: GroupStatus = { ...good, lastError: 'HTTP 503', failures: 2 };
+// Failing since the saved prices were fetched: every good sp-today run saves the dollar rate, so its
+// last good run cannot be newer than the 30-hour-old dollar below.
+const bad: GroupStatus = { ...good, lastOk: hoursAgo(30), lastError: 'HTTP 503', failures: 2 };
 const gold = { id: 1, portfolioId: 1, type: 'gold', name: 'Gold', symbol: 'XAU', unit: 'g', unitGrams: 1, purity: 0.875, form: '', priceCurrency: null, manualPrice: null, useManualPrice: false, location: '', notes: '', archived: false, createdAt: '' } as const;
 
 function setup(status: Partial<Record<PriceGroup, GroupStatus>>, language: 'en' | 'ar' = 'en') {
@@ -72,6 +74,35 @@ describe('out-of-date prices banner', () => {
     expect(screen.queryByText('Prices may be out of date')).toBeNull();
     act(() => vi.advanceTimersByTime(10 * 60_000));
     expect(screen.getByText('Prices may be out of date')).toBeTruthy();
+  });
+
+  it('says nothing about world prices while gold is valued at the Syrian market price', () => {
+    useStore.setState({
+      ready: true,
+      settings: { ...DEFAULT_SETTINGS, language: 'en' }, // gold valued at the Syrian market price by default
+      assets: [gold],
+      quotes: { 'metal:XAU': quote('metal:XAU', 4), 'syp:USD': quote('syp:USD', 0.1), 'sygold:21K': quote('sygold:21K', 0.1) },
+      status: { metals: bad, syp: good, crypto: good, stocks: good, fx: good },
+    });
+    render(<StalePrices />);
+    expect(screen.queryByText('Prices may be out of date')).toBeNull();
+
+    // Valued at the world price, the same outage is worth saying.
+    act(() => useStore.setState((s) => ({ settings: { ...s.settings, metalPricing: 'global' } })));
+    expect(screen.getByText(/^Gold & silver: the price sources are not answering, last update 4 hours ago\./)).toBeTruthy();
+  });
+
+  it('names a held stock that keeps failing, even while another stock answers', () => {
+    const stock = (id: number, symbol: string) => ({ ...gold, id, type: 'stock', name: symbol, symbol, unit: 'share', unitGrams: null, purity: null }) as const;
+    useStore.setState({
+      ready: true,
+      settings: { ...DEFAULT_SETTINGS, language: 'en' },
+      assets: [stock(2, 'AAPL'), stock(3, 'XYZ')],
+      quotes: { 'syp:USD': quote('syp:USD', 0.1), 'stock:SPY': quote('stock:SPY', 0), 'stock:AAPL': quote('stock:AAPL', 0), 'stock:XYZ': quote('stock:XYZ', 10) },
+      status: { metals: good, syp: good, crypto: good, stocks: bad, fx: good },
+    });
+    render(<StalePrices />);
+    expect(screen.getByText(/^Stocks & ETFs: the price sources are not answering, last update 10 hours ago\./)).toBeTruthy();
   });
 
   it('speaks Arabic', () => {

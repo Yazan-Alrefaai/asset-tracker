@@ -184,6 +184,13 @@ export function toNotice(r: Row): Notice {
   };
 }
 
+/**
+ * SQL for the id of a row put back by "Undo": its old id while that is still free, otherwise NULL so SQLite
+ * gives it a new one. SQLite hands a deleted row's id to the next insert, so a row added within the Undo
+ * time may have it by now. Takes the id twice as parameters.
+ */
+const oldIdIfFree = (table: string) => `CASE WHEN EXISTS (SELECT 1 FROM ${table} WHERE id = ?) THEN NULL ELSE ? END`;
+
 export interface AllData {
   portfolios: Portfolio[];
   assets: Asset[];
@@ -250,12 +257,12 @@ export async function setAlertActive(db: Db, id: number, active: boolean): Promi
   await db.execute(`UPDATE alerts SET active = ?, state = 'armed' WHERE id = ?`, [active ? 1 : 0, id]);
 }
 
-/** Puts a deleted alert back exactly as it was (same id and state), for "Undo". */
+/** Puts a deleted alert back exactly as it was (same state, and same id while it is free), for "Undo". */
 export async function reinsertAlert(db: Db, a: Alert): Promise<void> {
   await db.execute(
     `INSERT INTO alerts (id, target, condition, value, repeat, active, state, note, last_triggered_at, last_value, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [a.id, a.target, a.condition, a.value, a.repeat ? 1 : 0, a.active ? 1 : 0, a.state, a.note, a.lastTriggeredAt, a.lastValue, a.createdAt],
+     VALUES (${oldIdIfFree('alerts')}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [a.id, a.id, a.target, a.condition, a.value, a.repeat ? 1 : 0, a.active ? 1 : 0, a.state, a.note, a.lastTriggeredAt, a.lastValue, a.createdAt],
   );
 }
 
@@ -407,11 +414,12 @@ export async function updateTx(db: Db, id: number, t: NewTx): Promise<void> {
   ]);
 }
 
-/** Puts a deleted transaction back exactly as it was (same id), for "Undo". */
+/** Puts a deleted transaction back exactly as it was (same id while it is free), for "Undo". */
 export async function reinsertTx(db: Db, t: Tx): Promise<void> {
   await db.execute(
-    `INSERT INTO transactions (id, ${TX_COLS.join(', ')}, created_at) VALUES (?, ${TX_COLS.map(() => '?').join(', ')}, ?)`,
-    [t.id, ...txValues(t), t.createdAt],
+    `INSERT INTO transactions (id, ${TX_COLS.join(', ')}, created_at)
+     VALUES (${oldIdIfFree('transactions')}, ${TX_COLS.map(() => '?').join(', ')}, ?)`,
+    [t.id, t.id, ...txValues(t), t.createdAt],
   );
 }
 
@@ -441,12 +449,24 @@ export async function insertCashFlow(db: Db, f: NewCashFlow): Promise<number> {
   return r.lastInsertId;
 }
 
-/** Puts a deleted entry back exactly as it was (same id), for "Undo". */
+/** Puts a deleted entry back exactly as it was (same id while it is free), for "Undo". */
 export async function reinsertCashFlow(db: Db, f: CashFlow): Promise<void> {
   await db.execute(
-    `INSERT INTO cashflows (id, ${FLOW_COLS.join(', ')}, recurring_id, created_at) VALUES (?, ${FLOW_COLS.map(() => '?').join(', ')}, ?, ?)`,
-    [f.id, ...flowValues(f), f.recurringId, f.createdAt],
+    `INSERT INTO cashflows (id, ${FLOW_COLS.join(', ')}, recurring_id, created_at)
+     VALUES (${oldIdIfFree('cashflows')}, ${FLOW_COLS.map(() => '?').join(', ')}, ?, ?)`,
+    [f.id, f.id, ...flowValues(f), f.recurringId, f.createdAt],
   );
+}
+
+/**
+ * Deletes an entry only while it is still the one given (same id, date, amount, note, rule and time added),
+ * for "Undo" of entries just added: by then SQLite may have given the id of a deleted one to a new entry.
+ */
+export function cashFlowDeleteIfSame(f: CashFlow): Statement {
+  return {
+    sql: 'DELETE FROM cashflows WHERE id = ? AND date = ? AND amount = ? AND note = ? AND recurring_id IS ? AND created_at = ?',
+    params: [f.id, f.date, f.amount, f.note, f.recurringId, f.createdAt],
+  };
 }
 
 // ---------- repeating income & expenses ----------
@@ -467,6 +487,14 @@ export async function insertRecurring(db: Db, r: NewRecurring): Promise<number> 
 
 export async function setRecurringActive(db: Db, id: number, active: boolean): Promise<void> {
   await db.execute('UPDATE recurring SET active = ? WHERE id = ?', [active ? 1 : 0, id]);
+}
+
+/**
+ * Turns a paused rule back on and, in the same statement, moves its last date up to `skipTo` (never back),
+ * so the days that passed while it was paused are not added. A rule that added nothing yet has no last date.
+ */
+export async function resumeRecurring(db: Db, id: number, skipTo: string): Promise<void> {
+  await db.execute(`UPDATE recurring SET active = 1, last_date = MAX(COALESCE(last_date, ''), ?) WHERE id = ?`, [skipTo, id]);
 }
 
 /** Stops a rule. Entries it already added stay. */

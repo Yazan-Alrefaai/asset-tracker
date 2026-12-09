@@ -23,9 +23,14 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-  # Rust side: unit tests and lints (needs the built web files for tauri::generate_context!).
+  # Rust side: unit tests and lints (needs the built web files for tauri::generate_context!), on both
+  # systems the app ships for: some code is built only for Windows, and file paths work differently there.
   rust:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,18 +45,32 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
-      - run: cargo test --manifest-path src-tauri/Cargo.toml
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      # --locked, as in the release build: a Cargo.lock that does not match Cargo.toml fails here, on the
+      # pull request, instead of being quietly updated on the runner and stopping the next v* tag build.
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+      # One Cargo.lock for both systems, so checking it once is enough.
       - uses: taiki-e/install-action@v2
+        if: runner.os == 'macOS'
         with:
           tool: cargo-audit
       # Fails on known vulnerabilities. "Unmaintained"/"unsound" warnings are printed but don't fail:
       # as of Dec 2026 they are all Linux-only (GTK/DBus) or not used in the Mac and Windows apps.
       - run: cargo audit --file src-tauri/Cargo.lock
+        if: runner.os == 'macOS'
 
-  # The browser demo driven like a user (fixed prices, fresh storage per test).
+  # The browser demo driven like a user (fixed prices, fresh storage per test), in both engines the
+  # app runs in: Chromium (WebView2 on Windows) and WebKit (WKWebView on the Mac).
   e2e:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            project: chromium
+          - os: macos-latest
+            project: webkit
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -59,11 +78,11 @@ jobs:
           node-version: lts/*
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - run: npx playwright install --with-deps ${{ matrix.project }}
+      - run: npm run test:e2e -- --project=${{ matrix.project }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-traces
+          name: playwright-traces-${{ matrix.project }}
           path: test-results/
           if-no-files-found: ignore

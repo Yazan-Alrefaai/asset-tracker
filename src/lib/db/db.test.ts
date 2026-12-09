@@ -440,6 +440,46 @@ describe('database', () => {
     expect(after.alerts).toEqual(before.alerts);
   });
 
+  it('puts a deleted row back under a new id when a newer row took its id (undo)', async () => {
+    const assetId = await repo.insertAsset(db, {
+      portfolioId: 1, type: 'cash', name: 'Dollars', symbol: 'USD', unit: 'unit', unitGrams: null, purity: null, form: '',
+      priceCurrency: null, manualPrice: null, useManualPrice: false, location: '', notes: '', archived: false,
+    });
+    const buy = { assetId, kind: 'buy' as const, date: '2026-11-01', quantity: 5, price: 1, currency: 'USD', fees: 0, usdRate: 1, sypRate: 150, notes: 'x' };
+    await repo.insertTx(db, buy);
+    await repo.insertCashFlow(db, { ...salary, recurringId: 7 });
+    await repo.insertAlert(db, { target: 'metal:XAU', condition: 'above', value: 4000, repeat: true, note: 'n' });
+    const before = await repo.loadAll(db);
+    const [tx] = before.txs;
+    const [flow] = before.cashflows;
+    const [alert] = before.alerts;
+
+    await repo.deleteTx(db, tx.id);
+    await repo.deleteCashFlow(db, flow.id);
+    await repo.deleteAlert(db, alert.id);
+    // SQLite gives the freed ids to the next rows.
+    expect(await repo.insertTx(db, { ...buy, notes: 'newer' })).toBe(tx.id);
+    expect(await repo.insertCashFlow(db, { ...salary, note: 'newer' })).toBe(flow.id);
+    expect(await repo.insertAlert(db, { target: 'metal:XAG', condition: 'below', value: 30, repeat: false, note: 'newer' })).toBe(alert.id);
+    await repo.reinsertTx(db, tx);
+    await repo.reinsertCashFlow(db, flow);
+    await repo.reinsertAlert(db, alert);
+
+    // Each one is back as it was, apart from its id; the newer rows keep theirs.
+    const after = await repo.loadAll(db);
+    const withoutId = <T extends { id: number }>(x: T) => ({ ...x, id: 0 });
+    const backTx = after.txs.find((t) => t.notes === 'x')!;
+    const backFlow = after.cashflows.find((f) => f.note === 'November')!;
+    const backAlert = after.alerts.find((a) => a.note === 'n')!;
+    expect(withoutId(backTx)).toEqual(withoutId(tx));
+    expect(withoutId(backFlow)).toEqual(withoutId(flow));
+    expect(withoutId(backAlert)).toEqual(withoutId(alert));
+    expect([backTx.id, backFlow.id, backAlert.id]).toEqual([tx.id + 1, flow.id + 1, alert.id + 1]);
+    expect(after.txs.find((t) => t.notes === 'newer')!.id).toBe(tx.id);
+    expect(after.cashflows.find((f) => f.note === 'newer')!.id).toBe(flow.id);
+    expect(after.alerts.find((a) => a.note === 'newer')!.id).toBe(alert.id);
+  });
+
   it('round-trips repeating rules and entry links through a backup', async () => {
     const ruleId = await repo.insertRecurring(db, {
       portfolioId: 2, kind: 'income', amount: 900, currency: 'USD', category: 'salary', note: '', day: 1,

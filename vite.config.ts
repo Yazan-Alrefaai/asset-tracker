@@ -1,17 +1,16 @@
 import { defineConfig } from 'vitest/config';
 import type { Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
-import { PRICE_HOSTS, APP_USER_AGENT } from './src/lib/hosts.ts';
+import { fetchPriceUrl, isPriceUrl } from './src/lib/hosts.ts';
 
 const host = process.env.TAURI_DEV_HOST;
 
 /**
  * Dev-only proxy so the app can also run in a normal browser tab (`npm run dev`)
  * without CORS errors. Inside the Tauri app, requests go through the Rust HTTP plugin instead.
- * Only the price hosts in src/lib/hosts.ts are allowed.
+ * Only the price hosts in src/lib/hosts.ts are allowed, after a redirect too, as in the app.
  */
 function devPriceProxy(): Plugin {
-  const allowed = new Set<string>(PRICE_HOSTS);
   return {
     name: 'dev-price-proxy',
     apply: 'serve',
@@ -19,14 +18,13 @@ function devPriceProxy(): Plugin {
       server.middlewares.use('/__proxy', async (req, res) => {
         try {
           const target = new URL(new URL(req.url ?? '', 'http://local').searchParams.get('url') ?? '');
-          if (target.protocol !== 'https:' || !allowed.has(target.hostname)) {
+          if (!isPriceUrl(target)) {
             res.statusCode = 403;
             res.end('host not allowed');
             return;
           }
-          const upstream = await fetch(target, {
-            headers: { 'user-agent': APP_USER_AGENT, accept: String(req.headers.accept ?? '*/*') },
-          });
+          // A redirect off the price hosts throws, and the browser gets a 502 like any failed source.
+          const upstream = await fetchPriceUrl(target, String(req.headers.accept ?? '*/*'));
           res.statusCode = upstream.status;
           res.setHeader('content-type', upstream.headers.get('content-type') ?? 'text/plain');
           res.end(Buffer.from(await upstream.arrayBuffer()));

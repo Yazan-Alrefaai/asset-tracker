@@ -53,13 +53,33 @@ function answer(target: URL): { status: number; contentType: string; body: strin
   }
 }
 
-export const test = base.extend<{ page: Page }>({
-  page: async ({ page }, use) => {
+/**
+ * Every test also fails when the app reports an error, thrown or logged, in any of its windows (a
+ * pop-out widget is a window of its own). Logged ones matter as much: React logs the errors its crash
+ * screen catches instead of throwing them, and that screen has a heading too, so a crashed page could
+ * otherwise pass. A test that expects an error takes it out of `pageErrors`.
+ */
+export const test = base.extend<{ page: Page; pageErrors: string[] }>({
+  pageErrors: async ({}, use) => {
+    await use([]);
+  },
+  page: async ({ page, pageErrors }, use) => {
+    const watch = (p: Page) => {
+      p.on('pageerror', (e) => pageErrors.push(`${e.name}: ${e.message}`));
+      p.on('console', (m) => {
+        // The browser logs each price source that answers with an error, and tests make them fail on purpose.
+        const sourceDown = m.text().startsWith('Failed to load resource') && m.location().url.includes('/__proxy?');
+        if (m.type() === 'error' && !sourceDown) pageErrors.push(m.text());
+      });
+    };
+    watch(page);
+    page.context().on('page', watch);
     await page.route('**/__proxy?**', (route) => {
       const target = new URL(new URL(route.request().url()).searchParams.get('url') ?? '');
       return route.fulfill(answer(target));
     });
     await use(page);
+    expect(pageErrors, 'The app reported errors during the test').toEqual([]);
   },
 });
 
@@ -92,18 +112,88 @@ export async function openWithOldPrices(page: Page, hash = ''): Promise<() => Pr
   return recover;
 }
 
-/** Opens the app and waits until it has loaded and the first prices are in. */
+/**
+ * How long the app may take to start, in the main window or a pop-out widget. After the page has loaded, it
+ * still opens its database (and the main window gets the first prices): on a busy machine that takes more
+ * than Playwright's default 5 s.
+ */
+const START_TIMEOUT = 20_000;
+
+/** Opens the app and waits until it has started (see waitForAppStart). */
 export async function openApp(page: Page, hash = ''): Promise<void> {
   await page.goto(`/${hash}`);
-  // The sidebar ticker (the Settings page has a "USD → SYP" checkbox too).
-  await expect(page.locator('aside').getByText('USD → SYP')).toBeVisible();
+  await waitForAppStart(page);
 }
 
-/** YYYY-MM-DD for today in the test time zone, moved by whole months (day clamped to the month). */
+/**
+ * Waits until the app has started: its data is loaded and the sidebar shows a dollar rate. On a first start that
+ * rate comes from the first prices; after a reload it can be the saved one while new prices are still being
+ * fetched. A page.reload() starts the app again, so the first check after one waits here too, not with the
+ * default 5 s.
+ */
+export async function waitForAppStart(page: Page): Promise<void> {
+  // The sidebar ticker, in either language (the Settings page has a "USD → SYP" checkbox too).
+  await expect(page.locator('aside').getByText('USD → SYP')).toBeVisible({ timeout: START_TIMEOUT });
+}
+
+/**
+ * Browser demo: writes the app's database to this browser's storage now, as the app does when its page is
+ * hidden or left. Otherwise it saves 300 ms after the last change, and each change moves that on, so right
+ * after a change (or the first prices) the saved copy can be behind, or not there at all yet.
+ */
+export async function saveNow(page: Page): Promise<void> {
+  const saved = await page.evaluate(() => {
+    window.dispatchEvent(new Event('pagehide'));
+    return localStorage.getItem('asset-tracker:browser-db') != null;
+  });
+  expect(saved, 'The browser demo saved its database').toBe(true);
+}
+
+/**
+ * Pops out the widget of the page that is open (in English) and waits until it has started. In the browser
+ * demo a widget opens with the database the main window has saved; the app saves what is pending before it
+ * opens one (openWidget), so this does not save first: a test that pops out right after a change checks that.
+ */
+export async function popOutWidget(page: Page): Promise<Page> {
+  const [widget] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: 'Pop out as widget' }).click()]);
+  await waitForWidgetStart(widget);
+  return widget;
+}
+
+/** Waits until a pop-out widget has started: when it opens, and after a reload (each time it starts the app). */
+export async function waitForWidgetStart(widget: Page): Promise<void> {
+  // A widget that has started has this button. One that could not start says why instead, and that goes in the
+  // failure message rather than a wait for the button until the time is up.
+  const crashed = widget.getByText('Something went wrong');
+  await expect(widget.getByRole('button', { name: 'Close widget' }).or(crashed)).toBeVisible({ timeout: START_TIMEOUT });
+  expect(await widget.locator('body').innerText(), 'The widget could not start').not.toContain('Something went wrong');
+}
+
+/**
+ * Shows another page of the open app, the way its own links do. page.goto() to the address that is
+ * already open loads the app again in WebKit (not in Chromium), and the browser demo saves a change
+ * only 300 ms after it, so what the test had just added could be gone.
+ */
+export async function showPage(page: Page, hash: string): Promise<void> {
+  await page.evaluate((h) => {
+    window.location.hash = h;
+  }, hash);
+}
+
+/**
+ * The browser's time zone (`timezoneId` in playwright.config.ts). Dates a test types must be days in
+ * this zone: the machine running the tests may be in another one (UTC on GitHub), and near midnight
+ * its date is not the browser's.
+ */
+export const BROWSER_TIME_ZONE = 'Asia/Damascus';
+
+/** YYYY-MM-DD for today in the browser's time zone, moved by whole months (day clamped to the month). */
 export function dateMonthsAgo(months: number, day?: number): string {
-  const now = new Date();
-  const d = new Date(now.getFullYear(), now.getMonth() - months, 1);
-  const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-  d.setDate(Math.min(day ?? now.getDate(), last));
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: BROWSER_TIME_ZONE, year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(new Date());
+  const today = (type: 'year' | 'month' | 'day') => Number(parts.find((p) => p.type === type)?.value);
+  // Calendar sums in UTC, which has no clock changes, so the runner's own zone plays no part.
+  const d = new Date(Date.UTC(today('year'), today('month') - 1 - months, 1));
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day ?? today('day'), last));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 }

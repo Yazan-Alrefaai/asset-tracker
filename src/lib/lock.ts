@@ -43,6 +43,8 @@ export const PIN_MIN = 4;
 export const PIN_MAX = 12;
 /** Wrong PINs allowed before a wait (the desktop app counts them the same way). */
 export const FREE_TRIES = 5;
+/** The longest wait after wrong PINs, in seconds (the desktop app uses the same). */
+export const MAX_WAIT_SECONDS = 300;
 
 /** Minutes without use before the app locks itself; 0 = only when the window is closed. */
 export const LOCK_AFTER = [1, 5, 15, 30, 60, 0] as const;
@@ -73,7 +75,7 @@ export function validPin(pin: string): boolean {
 /** Seconds to wait after `failures` wrong PINs in a row: none for the first 4, then 30 s doubling to 5 min. */
 export function waitAfter(failures: number): number {
   if (failures < FREE_TRIES) return 0;
-  return Math.min(30 * 2 ** Math.min(failures - FREE_TRIES, 10), 300);
+  return Math.min(30 * 2 ** Math.min(failures - FREE_TRIES, 10), MAX_WAIT_SECONDS);
 }
 
 /** True when the app has been left alone long enough to lock itself. */

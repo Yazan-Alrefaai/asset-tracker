@@ -4,7 +4,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { expect, openApp, openWithOldPrices, test } from './fixtures';
+import { expect, openApp, openWithOldPrices, popOutWidget, showPage, test, waitForAppStart } from './fixtures';
 
 async function expectNoViolations(page: Page, where: string): Promise<void> {
   const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
@@ -39,20 +39,152 @@ async function addGold(page: Page, lang: 'en' | 'ar'): Promise<void> {
   await expect(page.getByRole('dialog')).toBeHidden();
 }
 
-const PAGES = ['#/', '#/cashflow', '#/prices', '#/alerts', '#/zakat', '#/portfolios', '#/settings', '#/asset/1'];
+/** Each page and its heading: a page that crashed shows the crash screen's heading instead. */
+const PAGES: [string, Record<'en' | 'ar', string>][] = [
+  ['#/', { en: 'Dashboard', ar: 'لوحة التحكم' }],
+  ['#/cashflow', { en: 'Income & expenses', ar: 'الدخل والمصاريف' }],
+  ['#/prices', { en: 'Live prices', ar: 'الأسعار المباشرة' }],
+  ['#/alerts', { en: 'Alerts', ar: 'التنبيهات' }],
+  ['#/zakat', { en: 'Zakat', ar: 'الزكاة' }],
+  ['#/portfolios', { en: 'Portfolios', ar: 'المحافظ' }],
+  ['#/settings', { en: 'Settings', ar: 'الإعدادات' }],
+  ['#/asset/1', { en: 'Gold 21K', ar: 'ذهب عيار 21' }],
+];
 
 for (const lang of ['en', 'ar'] as const) {
   for (const scheme of ['light', 'dark'] as const) {
     test(`every page passes accessibility checks (${lang}, ${scheme})`, async ({ page }) => {
+      // An axe scan takes a few seconds on a busy machine, and this test makes eight: it gets triple the default 30 s.
+      test.slow();
       await page.emulateMedia({ colorScheme: scheme });
       await openApp(page);
       await setLanguage(page, lang);
       await addGold(page, lang);
-      for (const hash of PAGES) {
-        await page.goto(`/${hash}`);
-        await expect(page.locator('main h1').first()).toBeVisible();
+      for (const [hash, heading] of PAGES) {
+        await showPage(page, hash);
+        await expect(page.locator('main h1').first()).toHaveText(heading[lang]);
         await expectNoViolations(page, `${hash} (${lang}, ${scheme})`);
       }
+    });
+  }
+}
+
+test('a page that crashed cannot pass: the error behind its crash screen fails the test', async ({ page, pageErrors }) => {
+  // Serve a Portfolios page that throws while drawing, as a broken change would.
+  await page.route('**/src/pages/PortfoliosPage.tsx*', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.text()).replace(/export function PortfoliosPage\(\)\s*\{/, '$& throw new Error("boom");');
+    await route.fulfill({ response: res, body });
+  });
+  await openApp(page);
+  await page.goto('/#/portfolios');
+  // The crash screen has a heading inside <main> and no axe problems, so neither check alone would notice.
+  await expect(page.locator('main h1').first()).toHaveText('This page hit a problem');
+  await expectNoViolations(page, 'crash screen');
+  // The test fixture saw the error: taken out here, it would have failed this test.
+  expect(pageErrors.splice(0).join('\n')).toContain('boom');
+});
+
+test('an error in a pop-out widget window fails the test too', async ({ page, pageErrors }) => {
+  await openApp(page, '#/prices');
+  const widget = await popOutWidget(page);
+  await expect(widget.getByText('USD → SYP')).toBeVisible();
+  // The widget logs an error and throws one, as a broken change to it would.
+  await widget.evaluate(() => {
+    console.error('widget broke');
+    setTimeout(() => {
+      throw new Error('widget threw');
+    });
+  });
+  // The test fixture saw both: taken out here, they would have failed this test.
+  await expect.poll(() => [...pageErrors].sort()).toEqual(['Error: widget threw', 'widget broke']);
+  pageErrors.splice(0);
+});
+
+test('a pop-out widget shows what the main window has, even before the browser demo has saved it', async ({ page }) => {
+  // The demo saves its database 300 ms after the last change, and a widget opens with the saved copy. With the
+  // clock stopped that moment never comes, as on a busy machine: the app must save before it opens the widget.
+  await page.clock.install({ time: new Date('2026-12-07T09:00:00+03:00') });
+  await page.clock.pauseAt(new Date('2026-12-07T09:00:01+03:00'));
+  await openApp(page, '#/prices');
+  const widget = await popOutWidget(page);
+  await expect(widget.getByText('USD → SYP')).toBeVisible();
+});
+
+test('a slow first start does not fail a test: here the first prices come 6 s after the page has loaded', async ({ page }) => {
+  // openApp waits for the sidebar's USD → SYP line, so only the Syrian market is held back.
+  const answer = new Promise<void>((resolve) => page.once('load', () => setTimeout(resolve, 6000)));
+  await page.route('**/__proxy?**', async (route) => {
+    const target = new URL(new URL(route.request().url()).searchParams.get('url') ?? '');
+    if (target.hostname === 'sp-today.com') await answer;
+    await route.fallback();
+  });
+  await openApp(page);
+});
+
+test('a slow start after a reload does not fail a test either: here the database opens 6 s after the page is back', async ({ page }) => {
+  test.slow(); // two starts of the app, the second one 6 s slower than usual
+  await openApp(page);
+  // A reload starts the app again: the database engine (sql.js) comes 6 s after the page's HTML. Not after its load
+  // event, which WebKit holds back until the engine is in, so there page.reload() itself would do the waiting.
+  const answer = new Promise<void>((resolve) => page.once('domcontentloaded', () => setTimeout(resolve, 6000)));
+  await page.route(
+    (url) => url.pathname.endsWith('/sql-wasm.wasm'),
+    async (route) => {
+      await answer;
+      await route.fallback();
+    },
+  );
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForAppStart(page);
+});
+
+for (const lang of ['en', 'ar'] as const) {
+  test(`a holding opens from the keyboard: Tab to its name, then Enter (${lang})`, async ({ page, browserName }) => {
+    await openApp(page);
+    await setLanguage(page, lang);
+    await addGold(page, lang);
+    const name = lang === 'en' ? 'Gold 21K' : 'ذهب عيار 21';
+    await page.goto('/#/');
+    const link = page.getByRole('table').getByRole('link', { name });
+    await expect(link).toBeVisible();
+    // From the top of the page (the first link in the sidebar), Tab like a keyboard user until the holding's name has focus.
+    // WebKit on the Mac (Safari, and the Mac app's WKWebView) leaves links and buttons out of plain Tab; Option+Tab
+    // reaches them, as docs/AUDIT.md says for the app.
+    const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+    await page.locator('aside a').first().focus();
+    for (let i = 0; i < 60 && !(await link.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press(tab);
+    await expect(link).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+    await expect(page).toHaveURL(/#\/asset\/1$/);
+  });
+}
+
+/** Adds a price alert from the Alerts page (in English). */
+async function addAlert(page: Page, target: string, line: string): Promise<void> {
+  // Not page.goto(): for the second alert the Alerts page is already open, and WebKit would load the app again.
+  await showPage(page, '#/alerts');
+  await page.getByRole('button', { name: 'New alert' }).first().click();
+  const form = page.getByRole('dialog', { name: 'New alert' });
+  await form.getByLabel('Watch').selectOption(target);
+  await form.getByLabel(/^Price/).fill(line);
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toBeHidden();
+}
+
+for (const lang of ['en', 'ar'] as const) {
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`the alerts list, with how far each alert is from its line, passes accessibility checks (${lang}, ${scheme})`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await openApp(page);
+      await addAlert(page, 'metal:XAU', '3708'); // waiting: gold is $3,600, 3% under the line
+      await addAlert(page, 'syp:USD', '100'); // already true, so it goes off right away
+      await setLanguage(page, lang);
+      await showPage(page, '#/alerts');
+      await expect(page.getByText(lang === 'en' ? '3.00% away' : /^على بُعد .*3\.00/)).toBeVisible();
+      await expect(page.getByText(lang === 'en' ? 'Line reached' : 'بلغ خط التنبيه')).toBeVisible();
+      await expectNoViolations(page, `alerts list (${lang}, ${scheme})`);
     });
   }
 }
@@ -71,12 +203,13 @@ for (const lang of ['en', 'ar'] as const) {
 }
 
 const FORM_TEXT = {
-  en: { buy: 'Add buy', income: 'Add income', expense: 'Add expense', alert: 'New alert', asset: 'Add asset', budget: 'Set monthly budget', amount: 'Amount', save: 'Save' },
-  ar: { buy: 'إضافة شراء', income: 'إضافة دخل', expense: 'إضافة مصروف', alert: 'تنبيه جديد', asset: 'إضافة أصل', budget: 'تحديد ميزانية شهرية', amount: 'المبلغ', save: 'حفظ' },
+  en: { buy: 'Add buy', income: 'Add income', expense: 'Add expense', alert: 'New alert', asset: 'Add asset', budget: 'Set monthly budget', amount: 'Amount', save: 'Save', read10: /^Read as 10$/ },
+  ar: { buy: 'إضافة شراء', income: 'إضافة دخل', expense: 'إضافة مصروف', alert: 'تنبيه جديد', asset: 'إضافة أصل', budget: 'تحديد ميزانية شهرية', amount: 'المبلغ', save: 'حفظ', read10: /^يُقرأ على أنه \u2066?10\u2069?$/ },
 };
 
 for (const lang of ['en', 'ar'] as const) {
   test(`the main forms pass accessibility checks when open (${lang})`, async ({ page }) => {
+    test.slow(); // seven axe scans: see "every page" above
     const T = FORM_TEXT[lang];
     await openApp(page);
     await setLanguage(page, lang);
@@ -87,18 +220,22 @@ for (const lang of ['en', 'ar'] as const) {
       ['#/alerts', T.alert, 'alert form'],
       ['#/', T.asset, 'asset form'],
     ];
+    // Adding the gold left the app on its page, the first one here.
     for (const [hash, button, name] of forms) {
-      await page.goto(`/${hash}`);
+      await showPage(page, hash);
       await page.getByRole('button', { name: button }).first().click();
       await expect(page.getByRole('dialog')).toBeVisible();
       await expectNoViolations(page, `${name} (${lang})`);
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog')).toBeHidden();
     }
-    // The budget button appears once there is at least one entry.
+    // The budget button appears once there is at least one entry. Its amount is typed in Arabic digits,
+    // so the line under the box that says how the number was read is checked too.
     await page.goto('/#/cashflow');
     await page.getByRole('button', { name: T.expense }).first().click();
-    await page.getByRole('dialog').getByLabel(T.amount, { exact: true }).fill('10');
+    await page.getByRole('dialog').getByLabel(T.amount, { exact: true }).fill('١٠');
+    await expect(page.getByRole('dialog').getByText(T.read10)).toBeVisible();
+    await expectNoViolations(page, `expense form with a number read back (${lang})`);
     await page.getByRole('dialog').getByRole('button', { name: T.save }).click();
     await expect(page.getByRole('dialog')).toBeHidden();
     await page.getByRole('button', { name: T.budget }).click();
@@ -147,8 +284,9 @@ const EMERGENCY_TEXT = {
 for (const lang of ['en', 'ar'] as const) {
   for (const scheme of ['light', 'dark'] as const) {
     test(`the emergency fund card and its form pass accessibility checks (${lang}, ${scheme})`, async ({ page }) => {
+      test.slow(); // three axe scans: see "every page" above
       const T = EMERGENCY_TEXT[lang];
-      await page.clock.setFixedTime(new Date('2026-12-06T10:00:00'));
+      await page.clock.setFixedTime(new Date('2026-12-06T10:00:00+03:00'));
       await page.emulateMedia({ colorScheme: scheme });
       await addEmergencyData(page);
       await setLanguage(page, lang);
@@ -202,11 +340,12 @@ const LOCK_TEXT = {
 for (const lang of ['en', 'ar'] as const) {
   for (const scheme of ['light', 'dark'] as const) {
     test(`the app lock passes accessibility checks (${lang}, ${scheme})`, async ({ page }) => {
+      test.slow(); // three axe scans and a reload: see "every page" above
       const T = LOCK_TEXT[lang];
       await page.emulateMedia({ colorScheme: scheme });
       await openApp(page);
       await setLanguage(page, lang);
-      await page.goto('/#/settings');
+      await showPage(page, '#/settings');
       const card = page.locator('section', { has: page.getByRole('heading', { name: T.section }) });
       await card.getByRole('button', { name: T.turnOn }).click();
       const dialog = page.getByRole('dialog');
@@ -229,3 +368,16 @@ for (const lang of ['en', 'ar'] as const) {
     });
   }
 }
+
+test('the warnings above every page are announced: their live regions are in the page before one appears', async ({ page }) => {
+  await openApp(page);
+  // "Prices may be out of date" and "Your changes are not being saved". A live region hidden (display: none)
+  // while it is empty is not in the accessibility tree, and a screen reader then usually stays silent when the
+  // warning appears in it.
+  const regions = page.locator('#main-scroll > [aria-live="polite"]');
+  await expect(regions).toHaveCount(2);
+  for (const region of await regions.all()) {
+    await expect(region).toBeEmpty();
+    await expect(region).toHaveCSS('display', 'block');
+  }
+});

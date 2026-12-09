@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useT } from '../i18n';
 import { intlLocale } from '../lib/format';
 import { sourcesInUse, staleSources } from '../lib/stale';
+import { useMarket } from '../state/derived';
 import { refreshPrices } from '../state/prices';
 import { useStore } from '../state/store';
 import { useFmt } from './Money';
@@ -29,15 +30,19 @@ export function StalePrices() {
   const status = useStore((s) => s.status);
   const quotes = useStore((s) => s.quotes);
   const assets = useStore((s) => s.assets);
+  const txs = useStore((s) => s.txs);
+  const m = useMarket();
   const now = Math.max(useNow(30_000), ...Object.values(status).map((s) => s.lastAttempt));
-  const inUse = useMemo(() => sourcesInUse(assets), [assets]);
-  const stale = ready ? staleSources(status, quotes, now).filter((s) => inUse.has(s.source)) : [];
+  const inUse = useMemo(() => sourcesInUse(assets, txs, m), [assets, txs, m]);
+  const stale = ready ? staleSources(status, quotes, now, inUse) : [];
   const running = stale.some((s) => status[s.source].running);
   const names = new Intl.ListFormat(intlLocale(f.lang), { type: 'conjunction' }).format(stale.map((s) => t.prices.groups[s.source]));
 
-  // The live region stays in the page, so a screen reader hears the warning when it appears.
+  // The live region stays in the page, so a screen reader hears the warning when it appears. It is never
+  // hidden while empty: a region that only just became visible is usually not announced. Empty, it takes
+  // no room (the warning has the spacing).
   return (
-    <div aria-live="polite" className="mx-auto max-w-6xl px-8 empty:hidden">
+    <div aria-live="polite" className="mx-auto max-w-6xl px-8">
       {stale.length > 0 && (
         <div className="animate-page-in mt-5 flex items-start gap-3 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3">
           <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden />

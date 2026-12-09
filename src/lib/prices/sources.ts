@@ -109,7 +109,9 @@ export function parseBinance(json: unknown, pairToId: Record<string, string>): Q
   const list = Array.isArray(json) ? (json as Json[]) : [json as Json];
   const out: Quote[] = [];
   for (const row of list) {
-    const id = pairToId[String(row?.symbol ?? '')];
+    // Only pairs we asked for: an answer naming '__proto__' or 'toString' is not a coin.
+    const pair = String(row?.symbol ?? '');
+    const id = Object.prototype.hasOwnProperty.call(pairToId, pair) ? pairToId[pair] : undefined;
     const price = toNum(row?.price);
     if (id && price != null) out.push(makeQuote(`crypto:${id}`, price, 'USD', 'binance.com'));
   }
@@ -171,6 +173,8 @@ export function parseErApi(json: unknown, codes: string[]): Quote[] {
     const r = toNum(rates[code]);
     if (r != null) out.push(makeQuote(`fx:${code}`, r, code, 'exchangerate-api.com', { asOf }));
   }
+  // An answer without one usable rate is a failure, so that the backup source is asked.
+  if (!out.length) throw new Error('exchangerate-api: no rates');
   return out;
 }
 

@@ -70,6 +70,27 @@ describe('browser stand-in', () => {
     expect(localStorage.getItem('asset-tracker:lock')).toBeNull();
   });
 
+  it('ends a wait after at most 5 minutes when the clock is set back during it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const T = Date.parse('2026-12-07T10:00:00Z');
+    vi.setSystemTime(T);
+    const lock = await fresh();
+    await lock.enableLock('2468', false);
+    await lock.lockNow();
+    for (let i = 0; i < 4; i++) await err(lock.unlockWithPin('0000'));
+    expect(await err(lock.unlockWithPin('0000'))).toMatchObject({ code: 'wait', waitSeconds: 30 });
+    // The clock is corrected one hour back (NTP or by hand): the lock screen says 5 minutes...
+    vi.setSystemTime(T - 3600_000);
+    await lock.initLock(true);
+    expect(useStore.getState().lock?.waitSeconds).toBe(300);
+    const saved = JSON.parse(localStorage.getItem('asset-tracker:lock') ?? '{}');
+    expect(saved.waitUntil).toBeLessThanOrEqual(T - 3600_000 + 300_000);
+    // ...and after those 5 minutes the right PIN opens.
+    vi.setSystemTime(T - 3600_000 + 301_000);
+    await lock.unlockWithPin('2468');
+    expect(useStore.getState().lock?.locked).toBe(false);
+  });
+
   it('refuses short PINs and has no Touch ID', async () => {
     const lock = await fresh();
     expect(await err(lock.enableLock('12', false))).toMatchObject({ code: 'bad-pin' });
@@ -93,6 +114,53 @@ describe('browser stand-in', () => {
     expect(useStore.getState().lock?.locked).toBe(true);
     await lock.unlockWithPin('1234');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', ctrlKey: true }));
+    await vi.waitFor(() => expect(useStore.getState().lock?.locked).toBe(true));
+    stop();
+  });
+
+  it('does not count a pointer move that stays in place, as WebKit sends when the page changes under it', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const lock = await fresh();
+    await lock.enableLock('1234', false);
+    useStore.setState((s) => ({ settings: { ...s.settings, lockAfter: 5 } }));
+    const stop = lock.startAutoLock();
+    const pointerAt = (x: number, y: number) => window.dispatchEvent(new MouseEvent('pointermove', { screenX: x, screenY: y }));
+    pointerAt(100, 200);
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    pointerAt(150, 200); // moved: still in use
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(useStore.getState().lock?.locked).toBe(false);
+    pointerAt(150, 200); // the page changed under a pointer nobody touched
+    await vi.advanceTimersByTimeAsync(60_000 + 10_000);
+    expect(useStore.getState().lock?.locked).toBe(true);
+    stop();
+  });
+});
+
+describe('lock shortcut', () => {
+  it('locks with Ctrl+L on an Arabic keyboard layout too', async () => {
+    const lock = await fresh();
+    await lock.enableLock('1234', false);
+    const stop = lock.startAutoLock();
+    // With the Arabic layout the L key types "م", even with Ctrl held (Windows).
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'م', code: 'KeyL', ctrlKey: true }));
+    await vi.waitFor(() => expect(useStore.getState().lock?.locked).toBe(true));
+    await lock.unlockWithPin('1234');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'م', code: 'KeyL', metaKey: true }));
+    await vi.waitFor(() => expect(useStore.getState().lock?.locked).toBe(true));
+    stop();
+  });
+
+  it('follows the letter L, not its place, on Latin layouts', async () => {
+    const lock = await fresh();
+    await lock.enableLock('1234', false);
+    const stop = lock.startAutoLock();
+    // Dvorak: the key where QWERTY has L types "n", and L sits where QWERTY has P.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', code: 'KeyL', ctrlKey: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'م', code: 'KeyL', ctrlKey: true, altKey: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useStore.getState().lock?.locked).toBe(false);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', code: 'KeyP', ctrlKey: true }));
     await vi.waitFor(() => expect(useStore.getState().lock?.locked).toBe(true));
     stop();
   });

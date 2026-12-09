@@ -1,7 +1,7 @@
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useT } from '../i18n';
 import type { MonthPoint } from '../lib/cashflow';
-import { fmtMonth, intlLocale } from '../lib/format';
+import { fmtMonth, intlLocale, zeroIfNoise } from '../lib/format';
 import { useFmt } from './Money';
 
 /** Income and expenses keep the first two categorical slots everywhere (validated pair, light and dark). */
@@ -29,7 +29,8 @@ function Tip({ active, payload, currency }: TipProps) {
   const f = useFmt();
   if (!active || !payload?.length) return null;
   const r = payload[0].payload;
-  const net = r.income - r.expense;
+  // A month that spent all it took in shows 0, not the rounding of millions of pounds.
+  const net = zeroIfNoise(r.income - r.expense, Math.max(r.income, r.expense));
   return (
     <div className="min-w-[180px] rounded-lg border border-line bg-surface px-3 py-2 text-xs shadow-pop">
       <div className="mb-1 text-muted">{fmtMonth(r.month, f.lang)}</div>

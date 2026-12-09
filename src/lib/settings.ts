@@ -4,6 +4,13 @@ import { DEFAULT_LOCK_AFTER, isLockAfter, type LockAfter } from './lock';
 export type Language = 'en' | 'ar';
 export type Theme = 'system' | 'light' | 'dark';
 
+/**
+ * Languages the app has text for. Listed here rather than read from the texts, because the texts
+ * module imports the store, which imports this file (a test checks that both lists agree).
+ */
+export const LANGUAGES: Language[] = ['en', 'ar'];
+export const THEMES: Theme[] = ['system', 'light', 'dark'];
+
 /** What the menu bar / tray shows. */
 export type TrayItem = 'usd' | 'gold21' | 'gold24' | 'xau' | 'xag' | 'btc' | 'spy' | 'total';
 export const TRAY_ITEMS: TrayItem[] = ['usd', 'gold21', 'gold24', 'xau', 'xag', 'btc', 'spy', 'total'];
@@ -106,37 +113,89 @@ export function initialLanguage(): Language {
   }
 }
 
-/** True when a stored value has the same kind of shape as the default (protects against broken rows). */
-function fits(def: unknown, v: unknown): boolean {
-  if (def === null) return v === null || typeof v === 'number' || typeof v === 'string' || Array.isArray(v);
-  if (Array.isArray(def)) return Array.isArray(v);
-  if (typeof def === 'object') return v !== null && typeof v === 'object' && !Array.isArray(v);
-  return typeof v === typeof def;
+const oneOf = (list: readonly unknown[]) => (v: unknown) => list.includes(v);
+const orNull = (check: (v: unknown) => boolean) => (v: unknown) => v === null || check(v);
+const isBoolean = (v: unknown): boolean => typeof v === 'boolean';
+const isString = (v: unknown): boolean => typeof v === 'string';
+const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isPositive = (v: unknown): boolean => isNumber(v) && v > 0;
+const isId = (v: unknown): boolean => isNumber(v) && Number.isInteger(v);
+const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * The values each setting may hold. Settings come from the database, from JSON backups (maybe edited by
+ * hand, or made by a newer app that knows more choices) and from the start-up cache, so the right type is
+ * not enough: a language the app has no text for leaves the window blank on every start.
+ */
+const VALID: { [K in keyof Settings]: (v: unknown) => boolean } = {
+  language: oneOf(LANGUAGES),
+  theme: oneOf(THEMES),
+  mainCurrency: oneOf(['USD', 'SYP']),
+  showOldSyp: isBoolean,
+  refreshSeconds: isPositive,
+  sypSource: oneOf(['sptoday', 'manual']),
+  sypManualBuy: orNull(isPositive),
+  sypManualSell: orNull(isPositive),
+  sypCity: isString,
+  metalPricing: oneOf(['local', 'global']),
+  lastBackupDate: orNull(isString),
+  notifications: isBoolean,
+  trayItems: Array.isArray,
+  keepInTray: isBoolean,
+  zakatBasis: oneOf(['gold', 'silver']),
+  zakatIncludeJewelry: isBoolean,
+  zakatDebts: (v) => isNumber(v) && v >= 0,
+  zakatDebtsCurrency: isString,
+  zakatPortfolios: orNull((v) => Array.isArray(v) && v.every(isId)),
+  zakatOverrides: isPlainObject,
+  budgetMonthly: orNull(isPositive),
+  budgetCurrency: oneOf(['USD', 'SYP']),
+  budgetPortfolio: orNull(isId),
+  budgetAlerts: isBoolean,
+  budgetNotified: isString,
+  emergencyMonths: isEmergencyTarget,
+  emergencyMonthly: orNull(isPositive),
+  emergencyCurrency: oneOf(['USD', 'SYP']),
+  lockAfter: isLockAfter,
+};
+
+/**
+ * The value to use for one stored setting, or undefined to keep the default. Own keys only: a row named
+ * "__proto__" or "constructor" is not a setting.
+ */
+function settingValue(key: string, v: unknown): unknown {
+  if (!Object.prototype.hasOwnProperty.call(VALID, key) || !VALID[key as keyof Settings](v)) return undefined;
+  // Lists keep the items this version knows (a newer app may offer more menu-bar prices).
+  if (key === 'trayItems') return (v as unknown[]).filter((x) => (TRAY_ITEMS as unknown[]).includes(x));
+  if (key === 'zakatOverrides') {
+    return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([id, on]) => /^\d+$/.test(id) && typeof on === 'boolean'));
+  }
+  return v;
+}
+
+/** Only the settings this version knows, with values it can use (a backup's settings, the start-up cache). */
+export function cleanSettings(raw: unknown): Partial<Settings> {
+  const out: Record<string, unknown> = {};
+  if (!isPlainObject(raw)) return out;
+  for (const [key, v] of Object.entries(raw)) {
+    const value = settingValue(key, v);
+    if (value !== undefined) out[key] = value;
+  }
+  return out as Partial<Settings>;
 }
 
 /** Merge stored key/value rows (JSON values) over the defaults, ignoring unknown or broken entries. */
 export function parseSettings(rows: { key: string; value: string }[]): Settings {
   const s: Settings = { ...DEFAULT_SETTINGS, language: initialLanguage() };
   const target = s as unknown as Record<string, unknown>;
-  const defaults = DEFAULT_SETTINGS as unknown as Record<string, unknown>;
   for (const { key, value } of rows) {
-    if (!(key in DEFAULT_SETTINGS)) continue;
     try {
-      const v = JSON.parse(value);
-      if (fits(defaults[key], v)) target[key] = v;
+      const v = settingValue(key, JSON.parse(value));
+      if (v !== undefined) target[key] = v;
     } catch {
       /* ignore broken value */
     }
   }
-  s.trayItems = s.trayItems.filter((x) => TRAY_ITEMS.includes(x));
-  if (s.budgetCurrency !== 'USD' && s.budgetCurrency !== 'SYP') s.budgetCurrency = 'USD';
-  if (s.budgetMonthly != null && !(typeof s.budgetMonthly === 'number' && s.budgetMonthly > 0)) s.budgetMonthly = null;
-  if (s.budgetPortfolio != null && typeof s.budgetPortfolio !== 'number') s.budgetPortfolio = null;
-  if (!isEmergencyTarget(s.emergencyMonths)) s.emergencyMonths = DEFAULT_EMERGENCY_TARGET;
-  if (s.emergencyMonthly != null && !(typeof s.emergencyMonthly === 'number' && s.emergencyMonthly > 0 && Number.isFinite(s.emergencyMonthly)))
-    s.emergencyMonthly = null;
-  if (s.emergencyCurrency !== 'USD' && s.emergencyCurrency !== 'SYP') s.emergencyCurrency = 'USD';
-  if (!isLockAfter(s.lockAfter)) s.lockAfter = DEFAULT_LOCK_AFTER;
   return s;
 }
 
@@ -145,7 +204,11 @@ const UI_CACHE_KEY = 'asset-tracker:ui';
 
 export function readUiCache(): Partial<Pick<Settings, 'language' | 'theme'>> {
   try {
-    return JSON.parse(localStorage.getItem(UI_CACHE_KEY) ?? '{}');
+    const cached = cleanSettings(JSON.parse(localStorage.getItem(UI_CACHE_KEY) ?? '{}'));
+    const out: Partial<Pick<Settings, 'language' | 'theme'>> = {};
+    if (cached.language) out.language = cached.language;
+    if (cached.theme) out.theme = cached.theme;
+    return out;
   } catch {
     return {};
   }

@@ -4,17 +4,18 @@ import { useEffect, useState } from 'react';
 import { AppLockCard } from '../components/AppLockCard';
 import { PageHeader } from '../components/Layout';
 import { useFmt } from '../components/Money';
-import { Button, Card, Checkbox, ConfirmModal, Segmented } from '../components/ui';
+import { Button, Card, Checkbox, Segmented } from '../components/ui';
 import { useT } from '../i18n';
-import { cashflowsCsv, makeBackup, parseBackup, restoreBackup, transactionsCsv } from '../lib/backup';
+import { BackupRefused, cashflowsCsv, makeBackup, parseBackup, restoreBackup, transactionsCsv, type BackupFile } from '../lib/backup';
 import { categoryLabel } from '../components/flowText';
+import { ImportBackupDialog } from '../components/ImportBackupDialog';
 import { RestoreBackups } from '../components/RestoreBackups';
 import { todayLocal } from '../lib/dates';
 import { getDb } from '../lib/db';
 import { isTauri } from '../lib/platform';
-import { TRAY_ITEMS, type Language, type Theme } from '../lib/settings';
+import { TRAY_ITEMS, writeUiCache, type Language, type Theme } from '../lib/settings';
 import { APP_VERSION } from '../lib/version';
-import { backupBeforeImport, backupNow, reloadData, saveSettings } from '../state/actions';
+import { backupBeforeImport, backupNow, forgetDeleted, reloadData, saveSettings } from '../state/actions';
 import { portfolioName } from '../state/derived';
 import { getDbInfo, openDataFolder, openTextFile, saveTextFile, type DbInfo } from '../state/files';
 import { errorText, toast, useStore } from '../state/store';
@@ -34,7 +35,7 @@ export function SettingsPage() {
   const f = useFmt();
   const s = useStore((st) => st.settings);
   const [info, setInfo] = useState<DbInfo | null>(null);
-  const [pendingImport, setPendingImport] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<BackupFile | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -77,22 +78,30 @@ export function SettingsPage() {
     const text = await openTextFile('json');
     if (!text) return;
     try {
-      parseBackup(text);
-      setPendingImport(text);
-    } catch {
-      toast(t.settings.invalidBackup, 'error');
+      setPendingImport(parseBackup(text)); // the preview shows what it holds before anything is replaced
+    } catch (e) {
+      toast(e instanceof BackupRefused && e.reason === 'newer' ? t.settings.newerBackup : t.settings.invalidBackup, 'error');
     }
   }
 
-  async function doImport() {
-    if (!pendingImport) return;
+  async function doImport(b: BackupFile) {
     try {
-      const b = parseBackup(pendingImport);
       if (isTauri) await backupBeforeImport(); // safety copy of the current data first
       await restoreBackup(await getDb(), b);
       const { settings } = b;
-      if (Object.keys(settings).length) useStore.setState((st) => ({ settings: { ...st.settings, ...settings, lastBackupDate: st.settings.lastBackupDate } }));
+      if (Object.keys(settings).length) {
+        useStore.setState((st) => ({ settings: { ...st.settings, ...settings, lastBackupDate: st.settings.lastBackupDate } }));
+        writeUiCache(useStore.getState().settings); // the next start opens in the backup's language and theme
+      }
       await reloadData();
+      // A backup has no pop-out widgets, and an old one no budget: those of portfolios and assets it does not
+      // have are let go, as after a delete. Best effort: a failure here must not report a good import as
+      // failed, and the next start checks again.
+      await forgetDeleted().catch(() => {});
+      // The dashboard may be showing a portfolio the backup does not have: it would look empty, and new
+      // assets would go to a portfolio that is gone. Show all portfolios instead.
+      const st = useStore.getState();
+      if (st.portfolioFilter !== 'all' && !st.portfolios.some((p) => p.id === st.portfolioFilter)) useStore.setState({ portfolioFilter: 'all' });
       toast(t.settings.imported);
     } catch (e) {
       toast(`${t.common.somethingWrong}: ${errorText(e)}`, 'error');
@@ -106,6 +115,7 @@ export function SettingsPage() {
         <Card title={t.settings.general}>
           <Row label={t.settings.language}>
             <Segmented<Language>
+              aria-label={t.settings.language}
               value={s.language}
               onChange={(v) => void saveSettings({ language: v })}
               options={[
@@ -116,6 +126,7 @@ export function SettingsPage() {
           </Row>
           <Row label={t.settings.theme}>
             <Segmented<Theme>
+              aria-label={t.settings.theme}
               value={s.theme}
               onChange={(v) => void saveSettings({ theme: v })}
               options={[
@@ -127,6 +138,7 @@ export function SettingsPage() {
           </Row>
           <Row label={t.settings.mainCurrency}>
             <Segmented
+              aria-label={t.settings.mainCurrency}
               value={s.mainCurrency}
               onChange={(v) => void saveSettings({ mainCurrency: v })}
               options={[
@@ -137,6 +149,7 @@ export function SettingsPage() {
           </Row>
           <Row label={t.prices.goldValuation}>
             <Segmented
+              aria-label={t.prices.goldValuation}
               value={s.metalPricing}
               onChange={(v) => void saveSettings({ metalPricing: v })}
               options={[
@@ -147,6 +160,7 @@ export function SettingsPage() {
           </Row>
           <Row label={t.settings.refresh}>
             <Segmented
+              aria-label={t.settings.refresh}
               value={s.refreshSeconds}
               onChange={(v) => void saveSettings({ refreshSeconds: v })}
               options={[60, 300, 900].map((sec) => ({ value: sec, label: t.settings.minutes(sec / 60) }))}
@@ -265,13 +279,7 @@ export function SettingsPage() {
           <p className="mt-2 text-xs leading-relaxed text-muted">{t.prices.disclaimer}</p>
         </Card>
       </div>
-      <ConfirmModal
-        open={!!pendingImport}
-        message={t.settings.importConfirm}
-        confirmLabel={t.settings.importJson}
-        onClose={() => setPendingImport(null)}
-        onConfirm={doImport}
-      />
+      {pendingImport && <ImportBackupDialog backup={pendingImport} onReplace={() => doImport(pendingImport)} onClose={() => setPendingImport(null)} />}
     </>
   );
 }

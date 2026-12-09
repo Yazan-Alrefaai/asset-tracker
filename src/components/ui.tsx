@@ -1,16 +1,22 @@
 import { LoaderCircle, X } from 'lucide-react';
 import {
   type ButtonHTMLAttributes,
+  createContext,
   type InputHTMLAttributes,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
+  useCallback,
+  useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
+  useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { useT } from '../i18n';
+import { useLang, useT } from '../i18n';
+import { isolate, numberAsRead } from '../lib/format';
 import { dismissToast, useStore } from '../state/store';
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
@@ -167,6 +173,54 @@ const CONTROL =
 /** Full width unless the caller sets its own width (w-40, w-auto…). */
 const width = (className?: string) => (/(^|\s)w-/.test(className ?? '') ? '' : 'w-full');
 
+/**
+ * What a Field tells the control inside it, so screen readers get what sighted users see: which
+ * label names it, the hint or error under it, and whether it is in error.
+ */
+interface FieldInfo {
+  /** The id the label points at; only the control with this id is described by the Field. */
+  id: string;
+  labelId: string;
+  describedBy: string | undefined;
+  invalid: boolean;
+  /** The number box tells the Field how it read what was typed (null: nothing worth showing). */
+  setReadAs: (text: string | null) => void;
+}
+
+const FieldContext = createContext<FieldInfo | null>(null);
+
+/** aria-invalid and aria-describedby for the control the surrounding Field's label points at. */
+function useFieldAria(id: string | undefined): { 'aria-invalid'?: true; 'aria-describedby'?: string } {
+  const field = useContext(FieldContext);
+  if (!field || !id || id !== field.id) return {};
+  return { 'aria-invalid': field.invalid || undefined, 'aria-describedby': field.describedBy };
+}
+
+/**
+ * For forms: after a refused save, puts the cursor in the first field that shows an error, so a
+ * screen reader reads the error out and the keyboard is where the fix goes. Give the returned ref
+ * to the element around the fields; `errors` must be a new object on every save.
+ */
+export function useFocusFirstError<T extends HTMLElement = HTMLDivElement>(errors: object) {
+  const root = useRef<T>(null);
+  useEffect(() => {
+    if (Object.keys(errors).length) root.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [errors]);
+  return root;
+}
+
+/**
+ * useFocusFirstError for a form with one error message, used like useState: `[error, setError, ref]`.
+ * Each message is kept in a new object, so the same one twice (Save pressed again unchanged) still
+ * puts the cursor back in the field.
+ */
+export function useFormError() {
+  const [errors, setErrors] = useState<{ message?: string }>({});
+  const root = useFocusFirstError(errors);
+  const setError = useCallback((message: string | null) => setErrors(message == null ? {} : { message }), []);
+  return [errors.message ?? null, setError, root] as const;
+}
+
 export function Field({
   label,
   aside,
@@ -187,32 +241,72 @@ export function Field({
 }) {
   const id = useId();
   const t = useT();
+  const lang = useLang();
+  const [readAs, setReadAs] = useState<string | null>(null);
+  const labelId = `${id}-label`;
+  const readAsId = `${id}-read`;
+  const errorId = `${id}-error`;
+  const hintId = `${id}-hint`;
+  // Only point at the text that is actually shown under the box: how a number was read, then the
+  // error, which replaces the hint.
+  const describedBy = [readAs != null ? readAsId : '', error ? errorId : hint ? hintId : ''].filter(Boolean).join(' ') || undefined;
   return (
     <div className={className}>
       <div className={cx('mb-1.5', aside != null && 'flex items-center justify-between gap-2')}>
-        <label htmlFor={id} className="block text-[13px] font-medium text-ink-2">
+        <label id={labelId} htmlFor={id} className="block text-[13px] font-medium text-ink-2">
           {label}
           {optional && <span className="ms-1 font-normal text-muted">({t.common.optional})</span>}
         </label>
         {aside}
       </div>
-      {children(id)}
-      {error ? <p className="mt-1 text-xs text-neg">{error}</p> : hint ? <p className="mt-1 text-xs leading-relaxed text-muted">{hint}</p> : null}
+      {/* The aside stays outside: a switch beside the label is not the field the label names. */}
+      <FieldContext.Provider value={{ id, labelId, describedBy, invalid: !!error, setReadAs }}>{children(id)}</FieldContext.Provider>
+      {/* Here, under the whole row, as the box may sit beside a button or a currency menu. */}
+      {readAs != null && (
+        <p id={readAsId} className="mt-1 text-xs text-muted">
+          {t.common.readAs(isolate(readAs, lang))}
+        </p>
+      )}
+      {error ? (
+        <p id={errorId} className="mt-1 text-xs text-neg">
+          {error}
+        </p>
+      ) : hint ? (
+        <p id={hintId} className="mt-1 text-xs leading-relaxed text-muted">
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 }
 
 export function TextInput({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input {...rest} className={cx(CONTROL, 'h-9', width(className), className)} />;
+  const aria = useFieldAria(rest.id);
+  return <input {...aria} {...rest} className={cx(CONTROL, 'h-9', width(className), className)} />;
 }
 
-/** Text box for numbers; accepts Arabic digits. */
+/**
+ * Text box for numbers; accepts Arabic digits. In a Field, a number typed with separators or Arabic
+ * digits is shown under it as read ("2,5" → "Read as 2.5"), so a misreading is caught before saving.
+ */
 export function NumberInput({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
+  const aria = useFieldAria(rest.id);
+  const field = useContext(FieldContext);
+  const report = field && rest.id === field.id ? field.setReadAs : null;
+  // Never for a hidden box (a PIN): the line would show what the box hides.
+  const readAs = typeof rest.value === 'string' && rest.type !== 'password' ? numberAsRead(rest.value) : null;
+  // Before paint, so the line never lags a keystroke behind the box.
+  useLayoutEffect(() => {
+    if (!report) return;
+    report(readAs);
+    return () => report(null);
+  }, [report, readAs]);
   return (
     <input
       inputMode="decimal"
       autoComplete="off"
       dir="ltr"
+      {...aria}
       {...rest}
       className={cx(CONTROL, 'tnum h-9 text-start', width(className), className)}
     />
@@ -220,15 +314,17 @@ export function NumberInput({ className, ...rest }: InputHTMLAttributes<HTMLInpu
 }
 
 export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
+  const aria = useFieldAria(rest.id);
   return (
-    <select {...rest} className={cx(CONTROL, 'h-9 cursor-pointer pe-8', width(className), className)}>
+    <select {...aria} {...rest} className={cx(CONTROL, 'h-9 cursor-pointer pe-8', width(className), className)}>
       {children}
     </select>
   );
 }
 
 export function TextArea({ className, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea rows={2} {...rest} className={cx(CONTROL, 'py-2', width(className), className)} />;
+  const aria = useFieldAria(rest.id);
+  return <textarea rows={2} {...aria} {...rest} className={cx(CONTROL, 'py-2', width(className), className)} />;
 }
 
 /** `name` labels the box for screen readers when its visible text sits elsewhere (e.g. a settings row). */
@@ -253,22 +349,40 @@ export function Segmented<T extends string | number>({
   onChange,
   size = 'md',
   className,
+  'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
 }: {
   value: T;
   options: { value: T; label: ReactNode }[];
   onChange: (v: T) => void;
   size?: 'sm' | 'md';
   className?: string;
+  /** Names the group for screen readers when no Field label sits above it. */
+  'aria-label'?: string;
+  'aria-labelledby'?: string;
 }) {
+  // Inside a Field the group is named by the Field's label: a <label> alone cannot name a group.
+  const field = useContext(FieldContext);
   return (
-    <div role="radiogroup" className={cx('inline-flex rounded-lg bg-surface-2 p-0.5', className)}>
+    <div
+      role="radiogroup"
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy ?? (ariaLabel ? undefined : field?.labelId)}
+      aria-describedby={field?.describedBy}
+      aria-invalid={field?.invalid || undefined}
+      className={cx('inline-flex rounded-lg bg-surface-2 p-0.5', className)}
+    >
       {options.map((o) => (
         <button
           key={String(o.value)}
           type="button"
           role="radio"
           aria-checked={o.value === value}
-          onClick={() => onChange(o.value)}
+          // The option already selected changes nothing: handlers that convert something (the buy
+          // form's per unit / total switch rescales the price) must not run again on a second click.
+          onClick={() => {
+            if (o.value !== value) onChange(o.value);
+          }}
           className={cx(
             'rounded-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
             size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-8 px-3 text-sm',
@@ -438,6 +552,7 @@ export function ConfirmModal({
 
 export function Toaster() {
   const toasts = useStore((s) => s.toasts);
+  const privacy = useStore((s) => s.privacy);
   return (
     <div className="pointer-events-none fixed bottom-4 end-4 z-[60] flex flex-col gap-2" aria-live="polite">
       {toasts.map((x) => (
@@ -450,7 +565,8 @@ export function Toaster() {
             x.action && 'flex items-center gap-3',
           )}
         >
-          <span className="min-w-0 flex-1">{x.text}</span>
+          {/* Follows "Hide numbers" while the toast is up, from this window or another one. */}
+          <span className="min-w-0 flex-1">{privacy && x.hidden != null ? x.hidden : x.text}</span>
           {x.action && (
             <button
               type="button"

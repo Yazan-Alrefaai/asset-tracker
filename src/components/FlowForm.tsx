@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '../i18n';
 import { builtInCategories, customCategories, isBuiltInCategory, normalizeFlowMoney } from '../lib/cashflow';
 import { CURRENCIES, SYP_OLD } from '../lib/catalog';
 import { unitsPerUsdNow } from '../lib/calc/market';
-import { todayLocal } from '../lib/dates';
+import { dateProblem, MIN_DATE, todayLocal } from '../lib/dates';
 import { parseNum, toInput } from '../lib/format';
 import type { CashFlow, FlowKind, NewCashFlow } from '../lib/model';
 import { addCashFlow, editCashFlow } from '../state/actions';
@@ -13,7 +13,7 @@ import { errorText, toast, useStore } from '../state/store';
 import { currencyName } from './assetText';
 import { categoryLabel } from './flowText';
 import { useFmt } from './Money';
-import { Button, Checkbox, Field, Modal, NumberInput, Segmented, Select, TextArea, TextInput } from './ui';
+import { Button, Checkbox, Field, Modal, NumberInput, Segmented, Select, TextArea, TextInput, useFocusFirstError } from './ui';
 
 const CUSTOM = '__custom__';
 export const MAX_CATEGORY_LENGTH = 60;
@@ -53,11 +53,14 @@ export function FlowForm({ onClose, kind: initialKind = 'expense', flow, copyOf,
     flow && flow.currency !== 'USD' && flow.currency !== 'SYP' ? toInput(flow.usdRate) : toInput(unitsPerUsdNow(m, currency), 4),
   );
   const [usdRateTouched, setUsdRateTouched] = useState(!!flow);
+  // The dollar rate saved or typed for each currency picked before, to bring back with it.
+  const usdRates = useRef<Record<string, string>>({});
   const [sypRateStr, setSypRateStr] = useState(() => (flow ? toInput(flow.sypRate, 4) : toInput(m.sypSell, 2)));
   const [note, setNote] = useState(src?.note ?? '');
   const [repeat, setRepeat] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const fieldsRef = useFocusFirstError(errors);
 
   const isOld = currency === SYP_OLD;
   const storeCur = isOld ? 'SYP' : currency;
@@ -75,6 +78,23 @@ export function FlowForm({ onClose, kind: initialKind = 'expense', flow, copyOf,
     if (categoryChoice !== CUSTOM && !isBuiltInCategory(k, categoryChoice)) setCategoryChoice(builtInCategories(k)[0]);
   }
 
+  function changeCurrency(c: string) {
+    setCurrency(c);
+    // A USD rate belongs to the currency it was written for (1 for dollars, 153.5 for pounds), so it
+    // never carries over; the rate saved or typed for a currency comes back when it is picked again.
+    // Any other currency, or one whose box was left empty, starts again from today's rate (the effect
+    // above fills it in).
+    const nextStore = c === SYP_OLD ? 'SYP' : c;
+    if (nextStore === storeCur) return;
+    if (storeCur !== 'USD' && storeCur !== 'SYP') {
+      if (usdRateTouched && usdRateStr.trim() !== '') usdRates.current[storeCur] = usdRateStr;
+      else delete usdRates.current[storeCur];
+    }
+    const kept = usdRates.current[nextStore];
+    if (kept != null) setUsdRateStr(kept);
+    setUsdRateTouched(kept != null);
+  }
+
   const amount = parseNum(amountStr);
   const sypTyped = parseNum(sypRateStr);
   const money = amount != null ? normalizeFlowMoney(currency, amount, sypTyped) : null;
@@ -87,7 +107,8 @@ export function FlowForm({ onClose, kind: initialKind = 'expense', flow, copyOf,
 
   async function submit() {
     const e: Record<string, string> = {};
-    if (!date) e.date = t.common.required;
+    const badDate = dateProblem(date);
+    if (badDate) e.date = { missing: t.common.required, tooEarly: t.common.dateTooEarly, future: t.common.dateInFuture }[badDate];
     if (amount == null) e.amount = amountStr.trim() ? t.common.enterNumber : t.common.required;
     else if (amount <= 0) e.amount = t.common.mustBePositive;
     if (categoryChoice === CUSTOM && !category) e.category = t.common.required;
@@ -141,9 +162,10 @@ export function FlowForm({ onClose, kind: initialKind = 'expense', flow, copyOf,
         </>
       }
     >
-      <div className="grid grid-cols-2 gap-x-4 gap-y-4">
+      <div ref={fieldsRef} className="grid grid-cols-2 gap-x-4 gap-y-4">
         <div className="col-span-2">
           <Segmented
+            aria-label={t.cashflow.form.kind}
             value={kind}
             onChange={changeKind}
             options={[
@@ -154,7 +176,7 @@ export function FlowForm({ onClose, kind: initialKind = 'expense', flow, copyOf,
         </div>
 
         <Field label={t.cashflow.form.date} error={errors.date}>
-          {(id) => <TextInput id={id} type="date" value={date} max={todayLocal()} onChange={(e) => setDate(e.target.value)} />}
+          {(id) => <TextInput id={id} type="date" value={date} min={MIN_DATE} max={todayLocal()} onChange={(e) => setDate(e.target.value)} />}
         </Field>
         <Field label={t.cashflow.form.category} error={categoryChoice === CUSTOM ? undefined : errors.category}>
           {(id) => (
@@ -196,7 +218,7 @@ export function FlowForm({ onClose, kind: initialKind = 'expense', flow, copyOf,
         </Field>
         <Field label={t.cashflow.form.currency} hint={isOld ? t.txForm.oldNote : undefined}>
           {(id) => (
-            <Select id={id} value={currency} onChange={(e) => setCurrency(e.target.value)}>
+            <Select id={id} value={currency} onChange={(e) => changeCurrency(e.target.value)}>
               {CURRENCIES.map((c) => (
                 <option key={c.code} value={c.code}>
                   {currencyName(c.code, f.lang)}

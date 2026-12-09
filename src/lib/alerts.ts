@@ -1,7 +1,7 @@
 import type { Messages } from '../i18n/en';
 import { coinById } from './catalog';
 import { type Market, splitKey } from './calc/market';
-import { fmtMoney, fmtNum } from './format';
+import { fmtMoney, fmtNum, MASK } from './format';
 import type { Alert, NoticeData } from './model';
 import type { Language } from './settings';
 
@@ -71,7 +71,14 @@ export function alertTargetLabel(target: string, t: Messages): string {
   }
 }
 
-export function fmtAlertValue(v: number | null, currency: string, target: string, lang: Language): string {
+/** "My total value" is the user's own money; everything else an alert watches is a market price or rate. */
+export function isPrivateTarget(target: string): boolean {
+  return target.startsWith('total:');
+}
+
+/** `privacy`: numbers are hidden, so the user's own total is masked like every other amount (prices stay). */
+export function fmtAlertValue(v: number | null, currency: string, target: string, lang: Language, privacy = false): string {
+  if (privacy && isPrivateTarget(target)) return MASK;
   // Exchange rates read better as plain numbers with 2 decimals: "152.50".
   if (target.startsWith('syp:')) return fmtNum(v, lang, 2, 2);
   return fmtMoney(v, currency, lang);
@@ -79,10 +86,14 @@ export function fmtAlertValue(v: number | null, currency: string, target: string
 
 /** A sensible starting line: 2% above (or below) today's value, rounded to a tidy step. */
 export function suggestAlertValue(current: number | null, condition: 'above' | 'below'): number | null {
-  if (current == null || !(current > 0)) return null;
+  if (current == null || !(current > 0) || !Number.isFinite(current)) return null;
   const v = current * (condition === 'above' ? 1.02 : 0.98);
-  const step = v >= 10_000 ? 50 : v >= 1_000 ? 10 : v >= 100 ? 0.5 : v >= 1 ? 0.01 : 0.0001;
-  return Number((Math.round(v / step) * step).toFixed(4));
+  // Under 1 the step follows the price (3 significant digits), so SHIB at $0.00002 gets 0.0000204, not 0.
+  const step = v >= 10_000 ? 50 : v >= 1_000 ? 10 : v >= 100 ? 0.5 : v >= 1 ? 0.01 : 10 ** (Math.floor(Math.log10(v)) - 2);
+  let line = Math.round(v / step) * step;
+  // Never on or past today's value, or the alert would fire the moment it is saved.
+  if (condition === 'above' ? line <= current : line >= current) line += condition === 'above' ? step : -step;
+  return Number(line.toPrecision(12));
 }
 
 /** Alert line set as a percentage away from today's value ("+3%" above, "-3%" below). */
@@ -90,6 +101,16 @@ export function valueFromPercent(current: number | null, percent: number | null,
   if (current == null || !(current > 0) || percent == null || !Number.isFinite(percent) || percent <= 0) return null;
   const v = current * (condition === 'above' ? 1 + percent / 100 : 1 - percent / 100);
   return v > 0 ? v : null;
+}
+
+/**
+ * How far today's value still has to move to reach the alert's line, as a share of today's value
+ * (0.03: it must rise, or fall, 3%), measured like a line set as "% from now". 0 or less once the
+ * value is at or past the line; null while the value is not known.
+ */
+export function distanceToLine(a: Pick<Alert, 'condition' | 'value'>, now: number | null): number | null {
+  if (now == null || !Number.isFinite(now) || now <= 0) return null;
+  return (a.condition === 'above' ? a.value - now : now - a.value) / now;
 }
 
 /** How far a price must move back before a repeating alert can fire again (stops spam around the line). */
@@ -125,11 +146,11 @@ export function evaluateAlerts(
   return { fired, changed };
 }
 
-export function alertMessage(a: Alert, value: number, m: Market, t: Messages, lang: Language): { title: string; body: string } {
+export function alertMessage(a: Alert, value: number, m: Market, t: Messages, lang: Language, privacy = false): { title: string; body: string } {
   const cur = alertCurrency(a.target, m);
   const what = alertTargetLabel(a.target, t);
-  const line = fmtAlertValue(a.value, cur, a.target, lang);
-  const now = fmtAlertValue(value, cur, a.target, lang);
+  const line = fmtAlertValue(a.value, cur, a.target, lang, privacy);
+  const now = fmtAlertValue(value, cur, a.target, lang, privacy);
   const title = a.condition === 'above' ? t.alerts.firedAbove(what, line) : t.alerts.firedBelow(what, line);
   const body = [t.alerts.nowAt(now), a.note].filter(Boolean).join(' · ');
   return { title, body };
@@ -137,22 +158,24 @@ export function alertMessage(a: Alert, value: number, m: Market, t: Messages, la
 
 /**
  * Text of a saved notification in the current language. Uses the facts saved with it when present;
- * older or unknown entries fall back to the text saved when they were sent.
+ * older or unknown entries fall back to the text saved when they were sent. With `privacy` (numbers
+ * hidden) the user's own amounts are masked: the total value, and what the budget spent and allows.
  */
 export function noticeText(
   n: { title: string; body: string; data: NoticeData | null },
   m: Market,
   t: Messages,
   lang: Language,
+  privacy = false,
 ): { title: string; body: string } {
   const d = n.data;
   if (d?.type === 'price') {
     const a = { target: d.target, condition: d.condition, value: d.line, note: d.note } as Alert;
-    return alertMessage(a, d.value, m, t, lang);
+    return alertMessage(a, d.value, m, t, lang, privacy);
   }
   if (d?.type === 'budget') {
-    const spent = fmtMoney(d.spent, d.currency, lang);
-    const limit = fmtMoney(d.limit, d.currency, lang);
+    const spent = privacy ? MASK : fmtMoney(d.spent, d.currency, lang);
+    const limit = privacy ? MASK : fmtMoney(d.limit, d.currency, lang);
     return { title: d.level === 100 ? t.budget.overTitle : t.budget.nearTitle, body: t.budget.body(spent, limit) };
   }
   return { title: n.title, body: n.body };

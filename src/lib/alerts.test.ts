@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ar } from '../i18n/ar';
 import { en } from '../i18n/en';
-import { alertCurrency, alertMessage, alertTargets, alertValue, evaluateAlerts, noticeText, REARM_MARGIN, suggestAlertValue } from './alerts';
+import { alertCurrency, alertMessage, alertTargets, alertValue, distanceToLine, evaluateAlerts, fmtAlertValue, noticeText, REARM_MARGIN, suggestAlertValue, valueFromPercent } from './alerts';
 import { alert, market } from './test-fixtures';
 
 const totals = { usd: 2016.34, syp: 308_000 };
@@ -38,6 +38,33 @@ describe('alertValue', () => {
     expect(alertCurrency('syp:USD', m)).toBe('SYP');
     expect(alertCurrency('total:SYP', m)).toBe('SYP');
     expect(alertCurrency('stock:VUSA.L', market({ stocks: { 'VUSA.L': { price: 90, currency: 'GBP' } } }))).toBe('GBP');
+  });
+});
+
+describe('distanceToLine', () => {
+  it("says how far the value still has to move to reach the line, as a share of today's value", () => {
+    expect(distanceToLine(alert({ condition: 'above', value: 3708 }), 3600)).toBeCloseTo(0.03, 10);
+    expect(distanceToLine(alert({ condition: 'below', value: 3240 }), 3600)).toBeCloseTo(0.1, 10);
+  });
+
+  it('is 0 at the line and below 0 once the value has gone past it', () => {
+    expect(distanceToLine(alert({ condition: 'above', value: 3600 }), 3600)).toBe(0);
+    expect(distanceToLine(alert({ condition: 'below', value: 3600 }), 3600)).toBe(0);
+    expect(distanceToLine(alert({ condition: 'above', value: 3500 }), 3600)).toBeLessThan(0);
+    expect(distanceToLine(alert({ condition: 'below', value: 3700 }), 3600)).toBeLessThan(0);
+  });
+
+  it('agrees with a line set as a percentage from now', () => {
+    for (const condition of ['above', 'below'] as const) {
+      const line = valueFromPercent(3600, 3, condition)!;
+      expect(distanceToLine(alert({ condition, value: line }), 3600)).toBeCloseTo(0.03, 10);
+    }
+  });
+
+  it('is unknown while there is no value to compare with', () => {
+    expect(distanceToLine(alert({ value: 3600 }), null)).toBeNull();
+    expect(distanceToLine(alert({ value: 3600 }), 0)).toBeNull();
+    expect(distanceToLine(alert({ value: 3600 }), Number.NaN)).toBeNull();
   });
 });
 
@@ -110,6 +137,24 @@ describe('suggestAlertValue', () => {
     }
     expect(suggestAlertValue(null, 'above')).toBeNull();
   });
+
+  it('stays strictly on the chosen side of sub-cent prices, such as SHIB in the coin list', () => {
+    expect(suggestAlertValue(0.00002, 'above')).toBe(0.0000204);
+    expect(suggestAlertValue(0.00002, 'below')).toBe(0.0000196);
+    expect(suggestAlertValue(0.0004, 'above')).toBe(0.000408);
+    for (const v of [1.5e-9, 0.0000125, 0.00002, 0.00006, 0.0004, 0.004, 0.0099]) {
+      expect(suggestAlertValue(v, 'above')!).toBeGreaterThan(v);
+      expect(suggestAlertValue(v, 'below')!).toBeLessThan(v);
+      expect(suggestAlertValue(v, 'below')!).toBeGreaterThan(0);
+    }
+  });
+
+  it('suggests nothing for a value that is not a usable price', () => {
+    expect(suggestAlertValue(0, 'above')).toBeNull();
+    expect(suggestAlertValue(-5, 'below')).toBeNull();
+    expect(suggestAlertValue(Number.NaN, 'below')).toBeNull();
+    expect(suggestAlertValue(Infinity, 'above')).toBeNull();
+  });
 });
 
 describe('alert messages and targets', () => {
@@ -158,5 +203,46 @@ describe('saved notification text', () => {
 
   it('falls back to the saved text when there are no facts', () => {
     expect(noticeText({ title: 'Saved', body: 'text', data: null }, m, en, 'en')).toEqual({ title: 'Saved', body: 'text' });
+  });
+});
+
+describe('with numbers hidden', () => {
+  const m = market();
+  const total = alert({ target: 'total:USD', condition: 'above', value: 100_000, note: 'Buy the shop' });
+
+  it('masks your total value and the line set next to it, like every other amount', () => {
+    expect(fmtAlertValue(123_456.78, 'USD', 'total:USD', 'en', true)).toBe('•••••');
+    expect(fmtAlertValue(15_000_000, 'SYP', 'total:SYP', 'ar', true)).toBe('•••••');
+    expect(alertMessage(total, 123_456.78, m, en, 'en', true)).toEqual({
+      title: 'My total value (USD) is above •••••',
+      body: 'Now ••••• · Buy the shop',
+    });
+    const inAr = alertMessage({ ...total, target: 'total:SYP', note: '' }, 18_000_000, m, ar, 'ar', true);
+    expect(`${inAr.title} ${inAr.body}`).not.toMatch(/\d/);
+  });
+
+  it('keeps showing prices and rates: they are the market, not your money', () => {
+    expect(fmtAlertValue(3575.1, 'USD', 'metal:XAU', 'en', true)).toBe('$3,575.10');
+    expect(fmtAlertValue(152.5, 'SYP', 'syp:USD', 'en', true)).toBe('152.50');
+    expect(alertMessage(alert({ target: 'metal:XAU', value: 3600 }), 3612.5, m, en, 'en', true)).toEqual({
+      title: 'Gold (world price, per ounce) is above $3,600.00',
+      body: 'Now $3,612.50',
+    });
+  });
+
+  it('shows the amounts again when numbers are shown', () => {
+    expect(fmtAlertValue(123_456.78, 'USD', 'total:USD', 'en', false)).toBe('$123,456.78');
+    expect(alertMessage(total, 123_456.78, m, en, 'en').title).toBe('My total value (USD) is above $100,000.00');
+  });
+
+  it('masks saved notifications of your total and of your budget', () => {
+    const fired = { title: 'x', body: 'y', data: { type: 'price' as const, target: 'total:USD', condition: 'above' as const, line: 100_000, value: 123_456.78, note: '' } };
+    expect(noticeText(fired, m, en, 'en', true)).toEqual({ title: 'My total value (USD) is above •••••', body: 'Now •••••' });
+    const budget = { title: 'x', body: 'y', data: { type: 'budget' as const, level: 80 as const, spent: 450, limit: 500, currency: 'USD' as const } };
+    expect(noticeText(budget, m, en, 'en', true)).toEqual({ title: 'You have used 80% of your monthly budget', body: 'Spent ••••• of ••••• this month.' });
+    expect(noticeText(budget, m, ar, 'ar', true).body).toBe('صرفت ••••• من ••••• هذا الشهر.');
+    // A price alert is about the market, so it reads the same.
+    const gold = { title: 'x', body: 'y', data: { type: 'price' as const, target: 'metal:XAU', condition: 'above' as const, line: 3700, value: 3712.5, note: '' } };
+    expect(noticeText(gold, m, en, 'en', true)).toEqual({ title: 'Gold (world price, per ounce) is above $3,700.00', body: 'Now $3,712.50' });
   });
 });

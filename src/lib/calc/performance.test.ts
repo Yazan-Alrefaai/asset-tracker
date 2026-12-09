@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Snapshot } from '../model';
-import { gainBetween, perfSeries, rangeStart, rangeView, todayChange } from './performance';
+import { asset, market, tx } from '../test-fixtures';
+import { gainBetween, perfPoint, perfSeries, rangeStart, rangeView, todayChange } from './performance';
+import { computeHolding, summarize, type Summary } from './portfolio';
 
 function snap(date: string, valueUsd: number, costUsd: number, over: Partial<Snapshot> = {}): Snapshot {
   return {
@@ -104,5 +106,108 @@ describe('ranges and today', () => {
     expect(c.pct).toBeCloseTo(-140 / 1050, 12);
     expect(todayChange(pts.slice(-1), { date: today, value: 1, invested: 1 }, today)).toBeNull();
     expect(todayChange(pts, null, today)).toBeNull();
+  });
+});
+
+describe('today’s live point', () => {
+  const m = market({ stocks: { SPY: { price: 100, currency: 'USD' } } });
+  const today = '2026-12-07';
+  // Yesterday's snapshot as recordSnapshots saves it, with the same prices as today.
+  const yesterday = (s: Summary): Snapshot => ({
+    date: '2026-12-06',
+    portfolioId: 0,
+    valueUsd: s.valueUsd,
+    costUsd: s.costUsd,
+    valueSyp: s.valueSyp,
+    costSyp: s.costSyp,
+    realizedUsd: s.realizedUsd,
+    realizedSyp: s.realizedSyp,
+  });
+  const expectNoChange = (s: Summary) => {
+    for (const cur of ['USD', 'SYP'] as const) {
+      const c = todayChange(perfSeries([yesterday(s)], 0, cur), perfPoint(today, s, cur), today);
+      expect(c!.amount).toBeCloseTo(0, 6);
+    }
+  };
+
+  it('shows no change when nothing moved, even though a sale has no SYP profit', () => {
+    // Bitcoin bought without an SYP rate and sold since, so the profit taken is unknown in pounds.
+    const btc = asset({ type: 'crypto', symbol: 'bitcoin' });
+    const spy = asset({ type: 'stock', symbol: 'SPY' });
+    const s = summarize([
+      computeHolding(
+        btc,
+        [
+          tx(btc, { date: '2026-11-20', quantity: 0.1, price: 50_000, sypRate: null }),
+          tx(btc, { date: '2026-12-01', kind: 'sell', quantity: 0.1, price: 60_000, sypRate: 153 }),
+        ],
+        m,
+      ),
+      computeHolding(spy, [tx(spy, { date: '2026-11-20', quantity: 10, price: 90, sypRate: 150 })], m),
+    ]);
+    expect(s.realizedSyp).toBeNull();
+    expect(s.costSyp).not.toBeNull();
+    expectNoChange(s);
+  });
+
+  it('shows no change when nothing moved, even though a buy still held has no SYP rate', () => {
+    const spy = asset({ type: 'stock', symbol: 'SPY' });
+    const s = summarize([computeHolding(spy, [tx(spy, { quantity: 10, price: 90, sypRate: null })], m)]);
+    expect(s.costSyp).toBeNull();
+    expectNoChange(s);
+  });
+
+  it('works out a saved day exactly as the daily series does', () => {
+    const old = snap('2026-11-01', 1000, 900, { valueSyp: 150_000, costSyp: null, realizedUsd: 50, realizedSyp: null });
+    expect(perfPoint(old.date, old, 'USD')).toEqual(perfSeries([old], 0, 'USD')[0]);
+    expect(perfPoint(old.date, old, 'SYP')).toEqual(perfSeries([old], 0, 'SYP')[0]);
+    // In pounds: cost and profit taken are estimated at that day's own rate (150,000 ÷ 1,000 = 150).
+    expect(perfPoint(old.date, old, 'SYP')).toEqual({
+      date: '2026-11-01',
+      value: 150_000,
+      invested: 900 * 150 - 50 * 150,
+      costEstimated: true,
+      realizedEstimated: true,
+    });
+  });
+
+  it('says which pound figures of a day are estimated', () => {
+    const real = snap(today, 1000, 900);
+    expect(perfPoint(today, real, 'SYP')).toMatchObject({ costEstimated: false, realizedEstimated: false });
+    expect(perfPoint(today, { ...real, costSyp: null }, 'SYP')).toMatchObject({ costEstimated: true, realizedEstimated: false });
+    expect(perfPoint(today, { ...real, realizedSyp: null }, 'SYP')).toMatchObject({ costEstimated: false, realizedEstimated: true });
+  });
+
+  it('has no SYP change for today when only one of the two days has a real pound cost', () => {
+    // Yesterday: SYP 3,000 bought for SYP 1,000. Today the same, plus a $5 buy saved without an SYP rate,
+    // so the cost of what is held is no longer known in pounds and is estimated at today's rate (150).
+    // Nothing moved: the gap between the old rate and today's is not a gain or a loss.
+    const prev = perfSeries([snap('2026-12-06', 20, 10, { valueSyp: 3000, costSyp: 1000 })], 0, 'SYP');
+    const now = perfPoint(today, snap(today, 25, 15, { valueSyp: 3750, costSyp: null }), 'SYP');
+    expect(todayChange(prev, now, today)).toBeNull();
+    // The other way round (the rate filled in since yesterday's day was saved) neither.
+    const before = perfSeries([snap('2026-12-06', 25, 15, { valueSyp: 3750, costSyp: null })], 0, 'SYP');
+    expect(todayChange(before, perfPoint(today, snap(today, 25, 15, { valueSyp: 3750, costSyp: 1750 }), 'SYP'), today)).toBeNull();
+    // Dollars are always known, so the dollar change stays.
+    const usd = todayChange(perfSeries([snap('2026-12-06', 20, 10)], 0, 'USD'), perfPoint(today, snap(today, 25, 15), 'USD'), today);
+    expect(usd!.amount).toBe(0);
+  });
+
+  it('has no SYP change for today when a sale saved today has no SYP rate', () => {
+    // Yesterday the profit taken was known in pounds (0); today a sale without an SYP rate makes it unknown.
+    const prev = perfSeries([snap('2026-12-06', 20, 10, { valueSyp: 3000, costSyp: 1000, realizedSyp: 0 })], 0, 'SYP');
+    const now = perfPoint(today, snap(today, 10, 5, { valueSyp: 1500, costSyp: 500, realizedUsd: 5, realizedSyp: null }), 'SYP');
+    expect(todayChange(prev, now, today)).toBeNull();
+  });
+
+  it('keeps the SYP change when both days estimate the same figures', () => {
+    const prev = perfSeries([snap('2026-12-06', 25, 15, { valueSyp: 3750, costSyp: null })], 0, 'SYP');
+    const now = perfPoint(today, snap(today, 30, 15, { valueSyp: 4500, costSyp: null }), 'SYP');
+    // Both days estimate the cost at their own rate (150): $5 more value is SYP 750.
+    expect(todayChange(prev, now, today)!.amount).toBeCloseTo(750, 9);
+  });
+
+  it('has no SYP point without an SYP value', () => {
+    expect(perfPoint(today, snap(today, 1000, 900, { valueSyp: null }), 'SYP')).toBeNull();
   });
 });

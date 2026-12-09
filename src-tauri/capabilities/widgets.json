@@ -1,12 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "widgets",
-  "description": "Small pop-out widget windows: they only read saved data, so no network or file access.",
+  "description": "Small pop-out widget windows: they read saved data and the lock state, can bring the main window forward, and save only their own place and size. No other writes, no network or file access.",
   "windows": ["widget-*"],
   "permissions": [
     "core:default",
     "core:window:allow-close",
     "core:window:allow-start-dragging",
-    "core:window:allow-set-always-on-top"
+    "core:window:allow-set-always-on-top",
+    "allow-db-select",
+    "allow-lock-status",
+    "allow-show-main-window",
+    "allow-widget-save"
   ]
 }

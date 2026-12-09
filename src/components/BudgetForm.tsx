@@ -5,7 +5,7 @@ import { saveSettings } from '../state/actions';
 import { portfolioName } from '../state/derived';
 import { askNotificationPermission } from '../state/notify';
 import { errorText, toast, useStore } from '../state/store';
-import { Button, Checkbox, Field, Modal, NumberInput, Segmented, Select } from './ui';
+import { Button, Checkbox, Field, Modal, NumberInput, Segmented, Select, useFormError } from './ui';
 
 export function BudgetForm({ onClose }: { onClose: () => void }) {
   const t = useT();
@@ -15,7 +15,7 @@ export function BudgetForm({ onClose }: { onClose: () => void }) {
   const [currency, setCurrency] = useState<'USD' | 'SYP'>(s.budgetCurrency);
   const [portfolio, setPortfolio] = useState<number | null>(s.budgetPortfolio);
   const [alerts, setAlerts] = useState(s.budgetAlerts);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError, fieldsRef] = useFormError();
   const [saving, setSaving] = useState(false);
 
   async function save(limit: number | null) {
@@ -58,8 +58,9 @@ export function BudgetForm({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-end gap-4">
+      <div ref={fieldsRef} className="space-y-4">
+        {/* Lined up by their tops: a "Read as" or error line under the limit must not push the currency switch down. */}
+        <div className="flex flex-wrap items-start gap-4">
           <Field label={t.budget.limit} error={error} className="min-w-[200px] flex-1">
             {(id) => (
               <NumberInput

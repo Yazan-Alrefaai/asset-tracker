@@ -23,6 +23,8 @@ export interface Toast {
   kind: 'ok' | 'error';
   /** One button on the toast, e.g. "Undo". */
   action?: { label: string; run: () => void | Promise<void> };
+  /** The same message without your own amounts, shown instead while numbers are hidden. */
+  hidden?: string;
 }
 
 export interface AppState {
@@ -85,15 +87,27 @@ export function dismissToast(id: number): void {
   useStore.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
 }
 
-export function toast(text: string, kind: Toast['kind'] = 'ok', ms = 4500, action?: Toast['action']): void {
+export function toast(text: string, kind: Toast['kind'] = 'ok', ms = 4500, action?: Toast['action'], hidden?: string): void {
   const id = ++toastSeq;
-  useStore.setState((s) => ({ toasts: [...s.toasts, { id, text, kind, action }] }));
+  useStore.setState((s) => ({ toasts: [...s.toasts, { id, text, kind, action, hidden }] }));
   setTimeout(() => dismissToast(id), ms);
 }
 
-/** "Deleted" with an Undo button for 8 seconds. */
-export function toastUndo(text: string, undoLabel: string, undo: () => Promise<void>): void {
-  toast(text, 'ok', 8000, { label: undoLabel, run: undo });
+/**
+ * "Deleted" with an Undo button for 8 seconds. An Undo that fails says so in an error message (`failed`, then
+ * the reason): the toast is gone by then, and nobody else would ever hear about it.
+ */
+export function toastUndo(text: string, undoLabel: string, undo: () => Promise<void>, failed?: string): void {
+  toast(text, 'ok', 8000, {
+    label: undoLabel,
+    run: async () => {
+      try {
+        await undo();
+      } catch (e) {
+        toast(failed ? `${failed}: ${errorText(e)}` : errorText(e), 'error', 8000);
+      }
+    },
+  });
 }
 
 export function errorText(e: unknown): string {

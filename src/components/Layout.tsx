@@ -5,8 +5,10 @@ import { isMac, isTauri } from '../lib/platform';
 import { lockNow } from '../state/lock';
 import { useMarket } from '../state/derived';
 import { refreshPrices } from '../state/prices';
+import { setPrivacy } from '../state/privacy';
 import type { Route } from '../state/router';
 import { PRICE_GROUPS, useStore } from '../state/store';
+import { BrowserSaveNotice } from './BrowserSaveNotice';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Flash, useFmt } from './Money';
 import { StalePrices } from './StalePrices';
@@ -142,6 +144,7 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
       </aside>
       <main id="main-scroll" className="min-w-0 flex-1 overflow-y-auto">
         <StalePrices />
+        <BrowserSaveNotice />
         {/* Keyed by page, so each page change plays a short fade-up. */}
         <div key={route.name === 'asset' ? `asset-${route.id}` : route.name} className="animate-page-in mx-auto max-w-6xl px-8 py-7">
           {/* A page that fails to draw shows a crash screen; the sidebar keeps working and another page starts fresh. */}
@@ -168,7 +171,7 @@ export function PrivacyToggle() {
   return (
     <button
       type="button"
-      onClick={() => useStore.setState({ privacy: !privacy })}
+      onClick={() => setPrivacy(!privacy)}
       className="inline-flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-sm text-ink-2 hover:bg-surface-2 hover:text-ink"
       aria-pressed={privacy}
     >

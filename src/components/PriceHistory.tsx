@@ -32,9 +32,17 @@ export function PriceHistoryCard({ asset, holding, unit }: { asset: Asset; holdi
   const avg = holding.quantity > 0 ? (cur === 'SYP' ? holding.avgCostSyp : holding.avgCostUsd) : null;
   const reference = avg != null && avg > 0 ? { value: avg, label: rate ? t.priceHistory.avgRate : t.priceHistory.avgCost } : null;
   const change = view.change;
-  const up = change != null && change.amount > 0;
-  const down = change != null && change.amount < 0;
+  // Shown with the decimals of the latest price (a change needs two saved days, so there is one), and
+  // coloured by the sign it reads with: a rise smaller than the last digit reads "$0.00" and stays plain.
+  const decimals = change ? moneyDecimals(series.points[series.points.length - 1].value, cur) : undefined;
+  const sign = change ? f.sign(change.amount, cur, { decimals }) : 0;
+  const up = sign > 0;
+  const down = sign < 0;
   const Arrow = up ? ArrowUpRight : ArrowDownRight;
+  // A price you set yourself is your own valuation (for one house, its whole value), so it is hidden
+  // with the other amounts. Market prices stay visible, and with numbers shown both draw the same.
+  const open = !(f.privacy && (asset.type === 'manual' || asset.useManualPrice));
+  const fmtChange = open ? f.price : f.money;
 
   return (
     <Card
@@ -46,7 +54,7 @@ export function PriceHistoryCard({ asset, holding, unit }: { asset: Asset; holdi
             <>
               <span className={cx('tnum inline-flex items-center gap-1 font-semibold', up ? 'text-pos' : down ? 'text-neg' : 'text-ink-2')}>
                 {(up || down) && <Arrow className="h-4 w-4" aria-hidden />}
-                {f.price(change.amount, cur, { sign: true, decimals: moneyDecimals(series.points.at(-1)!.value, cur) })}
+                {fmtChange(change.amount, cur, { sign: true, decimals })}
                 {change.pct != null && <span className="text-xs font-medium">({f.pct(change.pct)})</span>}
               </span>
               <span>{t.dashboard.sinceDay(f.date(change.from))}</span>
@@ -58,6 +66,7 @@ export function PriceHistoryCard({ asset, holding, unit }: { asset: Asset; holdi
         series.canSwitch ? (
           <Segmented
             size="sm"
+            aria-label={t.dashboard.chartCurrency}
             value={cur}
             onChange={setWant}
             options={[
@@ -73,7 +82,7 @@ export function PriceHistoryCard({ asset, holding, unit }: { asset: Asset; holdi
         <HistoryChart
           points={view.shown.map((p) => ({ date: p.date, value: p.value }))}
           currency={cur}
-          open
+          open={open}
           reference={reference}
           emptyText={t.dashboard.historyRangeEmpty}
         />
@@ -82,7 +91,7 @@ export function PriceHistoryCard({ asset, holding, unit }: { asset: Asset; holdi
       )}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
         {series.days >= 2 ? (
-          <Segmented size="sm" value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r, label: t.dashboard.ranges[r] }))} />
+          <Segmented size="sm" aria-label={t.dashboard.chartRange} value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r, label: t.dashboard.ranges[r] }))} />
         ) : (
           <span />
         )}

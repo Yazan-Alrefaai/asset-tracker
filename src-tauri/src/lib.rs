@@ -1,6 +1,7 @@
 mod db;
 mod lock;
 mod tray;
+mod widgets;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Manager, WindowEvent};
@@ -95,6 +96,7 @@ pub fn run() {
             lock::lock_unlock_pin,
             lock::lock_unlock_biometric,
             lock::lock_forgot_pin,
+            widgets::widget_save,
             set_keep_in_tray,
             show_main_window,
             quit_app,
@@ -109,4 +111,21 @@ pub fn run() {
             tray::show_main(_app);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    /// The HTTP plugin reads its options from tauri.conf.json only when the app starts, and it
+    /// refuses one it does not know (the app then does not open at all). Without `scopeRedirects`
+    /// it checks only the first address of a price request against the allow-list, so a price
+    /// host could redirect the request anywhere, such as a router on the home network.
+    #[test]
+    fn price_requests_are_checked_against_the_allow_list_on_every_redirect() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        // Fails when the block is missing or has an option the plugin does not know.
+        let http: tauri_plugin_http::Config =
+            serde_json::from_value(conf["plugins"]["http"].clone()).unwrap();
+        assert!(http.scope_redirects);
+    }
 }

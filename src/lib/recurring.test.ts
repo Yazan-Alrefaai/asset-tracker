@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dueDates, MAX_CATCH_UP, nextDate, occurrenceIn } from './recurring';
+import { dueDates, MAX_CATCH_UP, nextDate, occurrenceBefore, occurrenceIn } from './recurring';
 
 const rule = (over: Partial<{ day: number; startDate: string; lastDate: string | null; active: boolean }> = {}) => ({
   day: 27,
@@ -55,6 +55,19 @@ describe('what is due', () => {
   it('adds nothing while paused, and never more than the catch-up limit', () => {
     expect(dueDates(rule({ active: false }), '2027-06-01')).toEqual([]);
     expect(dueDates(rule({ startDate: '2020-01-01', lastDate: null, day: 1 }), '2026-11-30')).toHaveLength(MAX_CATCH_UP);
+  });
+
+  it('finds the last day before today a paused rule skips to when it is turned back on', () => {
+    // Paid on the 1st, resumed on 7 Dec: 1 Dec fell while it was paused.
+    expect(occurrenceBefore(1, '2026-12-07')).toBe('2026-12-01');
+    // Paid on the 20th: 20 Dec has not come yet, so it is still added when it comes.
+    expect(occurrenceBefore(20, '2026-12-07')).toBe('2026-11-20');
+    // A day that falls today is still added.
+    expect(occurrenceBefore(7, '2026-12-07')).toBe('2026-11-07');
+    // Month ends and the new year.
+    expect(occurrenceBefore(31, '2026-12-07')).toBe('2026-11-30');
+    expect(occurrenceBefore(31, '2027-03-01')).toBe('2027-02-28');
+    expect(occurrenceBefore(15, '2027-01-10')).toBe('2026-12-15');
   });
 
   it('tells the next date', () => {

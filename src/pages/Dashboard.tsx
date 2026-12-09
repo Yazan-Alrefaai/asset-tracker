@@ -10,11 +10,11 @@ import { Dual, Pnl, useFmt } from '../components/Money';
 import { Badge, Button, Card, EmptyState, IconButton, Segmented, Select, cx } from '../components/ui';
 import { openWidget } from '../state/widgets';
 import { useT } from '../i18n';
-import { type Change, dayBefore, perfSeries, RANGES, type Range, rangeView, todayChange } from '../lib/calc/performance';
+import { type Change, dayBefore, perfPoint, perfSeries, RANGES, type Range, rangeView, todayChange } from '../lib/calc/performance';
 import { type HoldingSort, sortHoldings, summarize, type Holding } from '../lib/calc/portfolio';
 import { filterFlows, monthOf, summarizeFlows } from '../lib/cashflow';
 import { todayLocal } from '../lib/dates';
-import { portfolioName, useHoldings, useMarket } from '../state/derived';
+import { portfolioName, useHoldings } from '../state/derived';
 import { go } from '../state/router';
 import { useStore } from '../state/store';
 
@@ -53,6 +53,8 @@ function MonthStrip() {
   if (s.incomeCount + s.expenseCount === 0) return null;
   const sypFirst = f.main === 'SYP' && s.netSyp != null;
   const show = (usd: number, syp: number | null, sign = false) => (sypFirst ? f.money(syp, 'SYP', { sign }) : f.money(usd, 'USD', { sign }));
+  // Coloured by the net it shows, as it reads: the pound and dollar nets can differ in sign, and "$0.00" stays plain.
+  const netSign = sypFirst ? f.sign(s.netSyp, 'SYP') : f.sign(s.netUsd, 'USD');
   return (
     <a
       href="#/cashflow"
@@ -68,7 +70,7 @@ function MonthStrip() {
       </span>
       <span className="text-ink-2">
         {t.cashflow.net}{' '}
-        <span className={cx('tnum font-medium', s.netUsd > 0 ? 'text-pos' : s.netUsd < 0 ? 'text-neg' : 'text-ink')}>{show(s.netUsd, s.netSyp, true)}</span>
+        <span className={cx('tnum font-medium', netSign > 0 ? 'text-pos' : netSign < 0 ? 'text-neg' : 'text-ink')}>{show(s.netUsd, s.netSyp, true)}</span>
       </span>
       <ChevronRight className="ms-auto h-4 w-4 text-muted rtl:rotate-180" aria-hidden />
     </a>
@@ -78,8 +80,10 @@ function MonthStrip() {
 /** A gain or loss: arrow, sign and colour (never colour alone), with an optional second currency. */
 function GainLine({ main, mainCur, other, otherCur }: { main: Change; mainCur: string; other?: Change | null; otherCur?: string }) {
   const f = useFmt();
-  const up = main.amount > 0;
-  const down = main.amount < 0;
+  // The colour and arrow follow the sign the amount reads with, so "$0.00" is never green or red.
+  const sign = f.sign(main.amount, mainCur);
+  const up = sign > 0;
+  const down = sign < 0;
   const Icon = up ? ArrowUpRight : ArrowDownRight;
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -141,17 +145,23 @@ function HoldingRow({ h }: { h: Holding }) {
   const sypFirst = f.main === 'SYP';
   const perUnit = (usd: number | null, syp: number | null) =>
     sypFirst && syp != null ? f.money(syp, 'SYP') : usd != null ? f.money(usd, 'USD') : '—';
+  // A price you set yourself is your own valuation (for one house, its whole value): hidden like amounts.
+  const price = h.unit.basis === 'manual' ? f.money : f.price;
   const unitPrice =
-    sypFirst && h.unit.syp != null ? f.price(h.unit.syp, 'SYP') : h.unit.usd != null ? f.price(h.unit.usd, 'USD') : '—';
+    sypFirst && h.unit.syp != null ? price(h.unit.syp, 'SYP') : h.unit.usd != null ? price(h.unit.usd, 'USD') : '—';
   const sold = h.quantity === 0 && h.txCount > 0;
+  // A click anywhere on the row opens the asset; the name is also a real link, so the keyboard
+  // (Tab, then Enter) and screen readers can reach it.
   return (
     <tr className="cursor-pointer border-t border-line transition hover:bg-surface-2/60" onClick={() => go(`/asset/${a.id}`)}>
       <td className="py-3 pe-3 ps-5">
         <div className="flex items-center gap-3">
           <AssetIcon type={a.type} />
           <div className="min-w-0">
-            <div className="flex items-center gap-2 truncate text-sm font-medium text-ink">
-              {a.name}
+            <div className="flex items-center gap-2 text-sm font-medium text-ink">
+              <a href={`#/asset/${a.id}`} className="truncate rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50">
+                {a.name}
+              </a>
               {sold && <Badge>{t.dashboard.soldOut}</Badge>}
               {h.oversold && <TriangleAlert className="h-3.5 w-3.5 text-warn" aria-label={t.asset.oversold} />}
             </div>
@@ -172,9 +182,9 @@ function HoldingRow({ h }: { h: Holding }) {
       </td>
       <td className="py-3 pe-5 ps-3 text-end">
         {sold ? (
-          <Pnl usd={h.realizedUsd} syp={h.realizedSyp} pctUsd={null} pctSyp={null} size="sm" showSecondary={false} />
+          <Pnl usd={h.realizedUsd} syp={h.realizedSyp} pctUsd={null} pctSyp={null} size="sm" showSecondary={false} align="end" />
         ) : (
-          <Pnl usd={h.pnlUsd} syp={h.pnlSyp} pctUsd={h.pnlPct} pctSyp={h.pnlPctSyp} size="sm" />
+          <Pnl usd={h.pnlUsd} syp={h.pnlSyp} pctUsd={h.pnlPct} pctSyp={h.pnlPctSyp} size="sm" align="end" />
         )}
       </td>
     </tr>
@@ -184,7 +194,6 @@ function HoldingRow({ h }: { h: Holding }) {
 export function Dashboard() {
   const t = useT();
   const f = useFmt();
-  const m = useMarket();
   useTicker(30_000);
   const filter = useStore((s) => s.portfolioFilter);
   const snapshots = useStore((s) => s.snapshots);
@@ -210,13 +219,10 @@ export function Dashboard() {
   const points = view.shown.map((p) => ({ date: p.date, value: p.value }));
 
   const complete = summary.openCount > 0 && summary.missing === 0;
-  const todayUsd = complete
-    ? todayChange(usdPoints, { date: today, value: summary.valueUsd, invested: summary.costUsd - summary.realizedUsd }, today)
-    : null;
-  const todaySyp =
-    complete && summary.valueSyp != null && summary.costSyp != null
-      ? todayChange(sypPoints, { date: today, value: summary.valueSyp, invested: summary.costSyp - (summary.realizedSyp ?? 0) }, today)
-      : null;
+  // Today's live totals go through the same rules as the saved days (perfPoint), or unknown SYP figures
+  // would be filled in differently on each side and show up as a gain or loss.
+  const todayUsd = complete ? todayChange(usdPoints, perfPoint(today, summary, 'USD'), today) : null;
+  const todaySyp = complete ? todayChange(sypPoints, perfPoint(today, summary, 'SYP'), today) : null;
   const todayMain = f.main === 'SYP' && todaySyp ? todaySyp : todayUsd;
   const todayLabel = todayMain && todayMain.from === dayBefore(today) ? t.dashboard.today : todayMain ? t.dashboard.sinceDay(f.date(todayMain.from)) : '';
 
@@ -264,7 +270,9 @@ export function Dashboard() {
   return (
     <>
       {header}
-      <div className="grid grid-cols-4 gap-4">
+      {/* Four tiles in a row need the default window (1280 px). In a narrower one the total value gets a row
+          of its own, so the profit and loss is not cut off. */}
+      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
         <div className="col-span-2 rounded-xl border border-line bg-surface p-5 shadow-card">
           <div className="flex items-start justify-between gap-2">
             <p className="text-[13px] text-ink-2">{t.dashboard.totalValue}</p>
@@ -310,7 +318,7 @@ export function Dashboard() {
 
       <div className="mt-4 grid grid-cols-5 gap-4">
         <Card title={t.dashboard.allocation} className="col-span-2">
-          <AllocationBar slices={summary.slices} market={m} />
+          <AllocationBar slices={summary.slices} />
         </Card>
         <Card
           title={t.dashboard.performance}
@@ -326,6 +334,7 @@ export function Dashboard() {
             hasSyp ? (
               <Segmented
                 size="sm"
+                aria-label={t.dashboard.chartCurrency}
                 value={cur}
                 onChange={setChartCurrency}
                 options={[
@@ -339,7 +348,7 @@ export function Dashboard() {
         >
           <HistoryChart points={points} currency={cur} emptyText={usdPoints.length >= 2 ? t.dashboard.historyRangeEmpty : undefined} />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-            <Segmented size="sm" value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r, label: t.dashboard.ranges[r] }))} />
+            <Segmented size="sm" aria-label={t.dashboard.chartRange} value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r, label: t.dashboard.ranges[r] }))} />
             <span className="text-xs text-muted">{t.dashboard.gainNote}</span>
           </div>
         </Card>
